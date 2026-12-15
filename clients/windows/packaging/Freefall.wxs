@@ -4,7 +4,7 @@
   build-msi.ps1, which stages the files and passes the two variables below.
   Per-machine install into Program Files; bin\ goes on PATH.
 
-  Not built or installed on a real machine yet (see ../README.md).
+  The Windows desktop workflow exercises installation and removal.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
@@ -30,9 +30,25 @@
       <Environment Id="FreefallPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
     </Component>
 
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+    <Property Id="DESKTOPSHORTCUT" Value="0" Secure="yes" />
+    <Component Id="Menu" Directory="INSTALLFOLDER" Guid="5D5DBEB8-F2B9-421E-A604-B9B371E1E821">
+      <Shortcut Id="StartFreefall" Directory="ProgramMenuFolder" Name="Freefall"
+                Target="[INSTALLFOLDER]Freefall.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKLM" Key="Software\Freefall" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopLink" Directory="INSTALLFOLDER" Guid="290B1B65-8B85-443D-B525-2A4D03337AA1"
+               Condition="DESKTOPSHORTCUT = 1">
+      <Shortcut Id="DesktopFreefall" Directory="DesktopFolder" Name="Freefall"
+                Target="[INSTALLFOLDER]Freefall.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKLM" Key="Software\Freefall" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
     <Feature Id="Main" Title="Freefall" Level="1">
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="Menu" />
+      <ComponentRef Id="DesktopLink" />
     </Feature>
   </Package>
 </Wix>

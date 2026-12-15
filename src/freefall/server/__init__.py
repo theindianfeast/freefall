@@ -42,6 +42,8 @@ def socket_path(port):
 
 
 class Hub:
+    session_type = Session
+
     def __init__(self, cfg):
         self.cfg = cfg
         self.sessions = set()
@@ -50,7 +52,7 @@ class Hub:
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
-        s = Session(self.cfg, ws)
+        s = self.session_type(self.cfg, ws)
         try:
             raw = await asyncio.wait_for(ws.recv(), 10)
             if not isinstance(raw, str):

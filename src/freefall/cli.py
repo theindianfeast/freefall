@@ -711,7 +711,6 @@ async def _run_async(args, cfg: Config) -> int:
         f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
     )
-    capturer.start()
 
     gate = SafetyGate(
         decider,
@@ -782,6 +781,9 @@ async def _run_async(args, cfg: Config) -> int:
     task_text = args.text
     voice_task = None
     try:
+        # Wait for task storage and the input monitor before collecting frames.
+        # Slow database setup must not age the first observation.
+        capturer.start()
         if args.voice or args.voice_file:
             from .audio.voice import TranscriptionFailed, VoiceDecisionFailed
 
@@ -1311,6 +1313,17 @@ def cmd_notes(args) -> int:
     return 0
 
 
+def _note_arg(value: str) -> str:
+    # The desktop bridge sends UTF-8 argv bytes even under legacy POSIX locales.
+    # Windows supplies native Unicode. Preserve genuine legacy input if not UTF-8.
+    if os.name == "posix" and sys.getfilesystemencoding() != "utf-8":
+        try:
+            return os.fsencode(value).decode("utf-8")
+        except UnicodeError:
+            pass
+    return value
+
+
 def _notes_json(args, cfg, store) -> int:
     """One JSON object for Freefall.app (Settings > Privacy): the outcome, the
     app name the notes are stored under, every app's notes, and whether notes
@@ -1322,9 +1335,9 @@ def _notes_json(args, cfg, store) -> int:
     try:
         match args.notes_cmd or "list":
             case "add":
-                out["app"], _ = store.add(args.app, args.text)
+                out["app"], _ = store.add(_note_arg(args.app), _note_arg(args.text))
             case "remove":
-                out["app"] = store.remove(args.app)
+                out["app"] = store.remove(_note_arg(args.app))
                 if out["app"] is None:
                     out.update(ok=False, error=f"no notes for {args.app.strip()}")
             case "clear":

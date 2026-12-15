@@ -11,7 +11,7 @@
   4. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi.
 
   It builds a file. It does not sign, upload or publish anything.
-  Not run on a real machine yet (see ..\README.md).
+  See test-msi.ps1 for the automated installation test.
 
 .EXAMPLE
   pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <archive URL> -PythonSha256 <hex>
@@ -20,7 +20,7 @@ param(
   [Parameter(Mandatory = $true)] [string] $PythonUrl,
   [Parameter(Mandatory = $true)] [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256,
   [string] $Version = "0.2.0",
-  [string] $WixVersion = "5.0.2"
+  [ValidateSet("5.0.2")] [string] $WixVersion = "5.0.2"
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,7 +42,12 @@ $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoH
 cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 Remove-Item Env:RUSTFLAGS
-Copy-Item (Join-Path $Root "clients\target\release\freefall-windows.exe") (Join-Path $Stage "bin")
+$Target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "clients\target" }
+Copy-Item (Join-Path $Target "release\freefall-windows.exe") (Join-Path $Stage "bin")
+$Desktop = Join-Path $Here "..\desktop"
+dotnet build (Join-Path $Desktop "Freefall.csproj") -c Release
+if ($LASTEXITCODE) { throw "desktop build failed" }
+Copy-Item (Join-Path $Desktop "bin\Release\net48\Freefall.exe*") $Stage
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
@@ -56,8 +61,12 @@ if (-not (Test-Path $Python)) { throw "the archive has no python\python.exe (use
 
 Write-Host "3/4 brain and its pinned dependencies (wheels only)"
 $PyDir = Join-Path $Stage "brain\python"
-& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: $Root
+& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --only-binary=:all: --require-hashes -r (Join-Path $Here "windows-runtime.txt")
+if ($LASTEXITCODE) { throw "pinned Windows dependency installation failed" }
+& $Python -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile --no-warn-script-location --no-build-isolation --no-deps $Root
 if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
+& $Python -I -m pip check
+if ($LASTEXITCODE) { throw "the bundled runtime has incompatible dependencies" }
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
 # - console-script launchers in Scripts\ embed the build-time python.exe path
@@ -102,16 +111,26 @@ if ($Hits) {
 }
 
 Write-Host "4/4 MSI (WiX $WixVersion)"
-$Tools = Join-Path $Out "tools"
+$Tools = Join-Path $Out "tools-$WixVersion"
 if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
-  dotnet tool install --tool-path $Tools wix --version $WixVersion
+  $Feed = Join-Path $Out "wix-feed"
+  New-Item -ItemType Directory -Force -Path $Feed | Out-Null
+  $Package = Join-Path $Feed "wix.$WixVersion.nupkg"
+  Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/wix/$WixVersion/wix.$WixVersion.nupkg" -OutFile $Package
+  if ((Get-FileHash $Package).Hash -ne "f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173") {
+    throw "WiX package checksum mismatch"
+  }
+  $Config = Join-Path $Out "NuGet.Config"
+  '<configuration><packageSources><clear/><add key="verified" value="wix-feed"/></packageSources></configuration>' | Set-Content $Config
+  dotnet tool install --configfile $Config --tool-path $Tools wix --version $WixVersion
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
 $Msi = Join-Path $Out "Freefall-$Version-x64.msi"
-& (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
-if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+& (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi 2>&1 | Tee-Object -Variable wixLog
+if ($LASTEXITCODE -ne 0) { throw "wix build failed $($wixLog | Select-Object -Last 4)" }
 
 $Hash = (Get-FileHash -Algorithm SHA256 $Msi).Hash
+"$Hash  $(Split-Path -Leaf $Msi)" | Set-Content -Encoding ascii "$Msi.sha256"
 Write-Host "built $Msi"
 Write-Host "sha256 $Hash"
 Write-Host "Not signed and not published. Install for a test with: msiexec /i `"$Msi`""

@@ -18,8 +18,12 @@ from pathlib import Path
 
 try:
     import fcntl
-except ImportError:  # Windows: no flock; the atomic replace still keeps the file whole
+except ImportError:  # Windows
+    import msvcrt
+    import threading
+
     fcntl = None
+    _writers = threading.Lock()
 
 FILE_NAME = "app-notes.json"
 MAX_APPS = 10
@@ -135,22 +139,24 @@ class AppNotes:
     # ----------------------------------------------------------------- write
     @contextmanager
     def _locked(self):
-        """One writer at a time (the app and a terminal can both change notes):
-        an exclusive flock on a lock file next to the notes for the whole
-        read-modify-write. Where flock is missing (Windows) writes still go
-        through a unique temp file and an atomic replace, so the file stays
-        whole; only a simultaneous change could be lost there."""
-        # Private like the rest of the data folder (tasks, control endpoint).
+        """Serialize the entire read-modify-write across threads and processes."""
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if fcntl is None:
-            yield
-            return
         fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            else:
+                # Windows permits a byte-range lock past EOF. Avoid the CRT's
+                # one-second retry interval between threads in this process.
+                with _writers:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    try:
+                        yield
+                    finally:
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         finally:
-            os.close(fd)  # closing releases the lock
+            os.close(fd)
 
     def _write(self, notes: dict[str, list[str]]) -> None:
         """Replace the file atomically. Call with the lock held."""

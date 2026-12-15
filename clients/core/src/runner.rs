@@ -52,14 +52,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
+    // The desktop prompts on its own path. Never accept CLI consent.
     if a.mode == Mode::Drive {
         return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }
@@ -159,6 +152,26 @@ pub fn run_with_output(
     a: &Args,
     backends: Backends,
     hooks: RunHooks,
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    run_interactive(client_name, a, backends, hooks, None, output)
+}
+
+/// Only an interactive client can supply the native consent and confirmation UI.
+pub struct Desktop {
+    pub token: String,
+    pub consent: crate::session::Prompt,
+    pub foreground: fn(TargetBinding) -> bool,
+    pub prompt: crate::session::Prompt,
+    pub point: fn(f64, f64),
+}
+
+pub fn run_interactive(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
+    mut hooks: RunHooks,
+    desktop: Option<Desktop>,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
     // Don't submit a task the client would abandon at once.
@@ -174,12 +187,73 @@ pub fn run_with_output(
             name: name.clone(),
         };
     }
-    let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
+    if a.mode == Mode::Drive {
+        let ui = desktop.as_ref().ok_or("Drive needs interactive consent")?;
+        let name = a.private.as_deref().ok_or("Drive needs a private target")?;
+        let reply = (ui.consent)(name);
+        let mut arbiter = crate::safety::InputArbiter::new();
+        let deadline = Instant::now() + Duration::from_secs(50);
+        let accepted = loop {
+            let response = reply.recv_timeout(Duration::from_millis(50));
+            if (hooks.user_events)()
+                .into_iter()
+                .any(|event| arbiter.observe(event, false) == crate::safety::Decision::KillAll)
+                || Instant::now() >= deadline
+            {
+                break false;
+            }
+            match response {
+                Ok(value) => break value,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break false,
+                Err(_) => (),
+            }
+        };
+        if !accepted {
+            return Err("Drive cancelled".into());
+        }
+        // The consent dialog may return focus to the shell. Let the user
+        // select the bound instance before capture or any command, without
+        // forcing focus. Normal per-command checks still apply.
+        let focus_deadline = Instant::now() + Duration::from_secs(15);
+        let mut since = None;
+        loop {
+            if (hooks.user_events)()
+                .into_iter()
+                .any(|event| arbiter.observe(event, false) == crate::safety::Decision::KillAll)
+            {
+                return Err("Drive cancelled".into());
+            }
+            if Instant::now() >= focus_deadline {
+                return Err("Drive target not foreground".into());
+            }
+            if (ui.foreground)(hooks.target) {
+                if since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(500) {
+                    break;
+                }
+            } else {
+                since = None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        cfg.drive_consent = true;
+    }
+    let smoke_token = a.fake.then(|| std::env::var("FREEFALL_SESSION").ok()).flatten();
+    let t = WsTransport::connect_local(
+        &a.brain,
+        Duration::from_secs(5),
+        desktop.as_ref().map(|ui| ui.token.as_str()).or(smoke_token.as_deref()),
+    )?;
     let mut c = Client::new(cfg, t, backends);
+    if let Some(ui) = desktop {
+        c.prompt = Some(ui.prompt);
+        c.point = Some(ui.point);
+    }
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
-    c.capture_once()?;
+    if !c.capture_once()? && c.prompt.is_some() {
+        return Err("No frame available. Restore the target window and try again.".into());
+    }
     let outcome = match &a.text {
         None => Ok(()), // a connection check
         Some(text) => {
@@ -260,6 +334,64 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn desktop_drive_requires_a_target_consent_and_no_emergency_stop() {
+        use crate::safety::{UserEvent, UserEventKind};
+        fn yes(_: &str) -> std::sync::mpsc::Receiver<bool> {
+            let (send, recv) = std::sync::mpsc::channel();
+            send.send(true).unwrap();
+            recv
+        }
+        let mut a = parse_args(&s(&["--text", "test"])).unwrap();
+        a.mode = Mode::Drive;
+        let deny = |a: &Args, consent: crate::session::Prompt, hooks| {
+            let ui = Desktop {
+                token: "test".into(),
+                consent,
+                foreground: |_| false,
+                prompt: yes,
+                point: |_, _| {},
+            };
+            run_interactive("test", a, fakes::backends(None).0, hooks, Some(ui), |_| {}).unwrap_err()
+        };
+        assert_eq!(deny(&a, yes, RunHooks::fake()), "Drive needs a private target");
+        a.private = Some("editor".into());
+        assert_eq!(
+            deny(&a, |_| std::sync::mpsc::channel().1, RunHooks::fake()),
+            "Drive cancelled"
+        );
+        let mut hooks = RunHooks::fake();
+        hooks.user_events = Box::new(|| {
+            vec![
+                UserEvent {
+                    kind: UserEventKind::KeyDown { escape: true },
+                    tag: 0,
+                    t: 0.1
+                };
+                2
+            ]
+        });
+        assert_eq!(deny(&a, yes, hooks), "Drive cancelled");
+
+        // Even after accepting consent, Esc twice cancels during the focus wait.
+        let mut waiting = RunHooks::fake();
+        let mut first = true;
+        waiting.user_events = Box::new(move || {
+            if std::mem::take(&mut first) {
+                return Vec::new();
+            }
+            vec![
+                UserEvent {
+                    kind: UserEventKind::KeyDown { escape: true },
+                    tag: 0,
+                    t: 0.1
+                };
+                2
+            ]
+        });
+        assert_eq!(deny(&a, yes, waiting), "Drive cancelled");
     }
 
     #[test]

@@ -135,3 +135,20 @@ def test_windows_cannot_disable_live_hooks(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_run_async", lambda *_: pytest.fail("unexpected live input"))
     assert cli.main(["run", "--live", "--yes-live", "--provider", "ollama:test", "--no-tap"]) == 2
     assert "requires the Esc" in capsys.readouterr().out
+
+
+def test_windows_brain_preserves_mac_client_delete_confirmations():
+    async def run():
+        safety = gate.SafetyGate(FakeDecider({"risk": 0}), live=True, platform="macos")
+        assert (await safety.check(parse_line("hold rightcmd"))).action == "allow"
+        verdict = await safety.check(parse_line("press delete"))
+        assert verdict.action == "deny"
+        assert verdict.reason.startswith("deletes: cmd+delete")
+
+    asyncio.run(run())
+
+
+def test_mac_brain_preserves_windows_client_shift_delete(monkeypatch):
+    monkeypatch.setattr(keys, "sys", SimpleNamespace(platform="darwin"))
+    safety = gate.SafetyGate(platform="windows")
+    assert safety.rule_check(parse_line("press shift+delete")).action == "confirm"

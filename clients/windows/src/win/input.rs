@@ -32,7 +32,8 @@ use crate::winlist;
 /// skips it and `release_all` lets go of it.
 #[derive(Default)]
 pub struct WinInput {
-    held: Held,
+    pub(super) held: Held,
+    pub(super) desktop: bool,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -42,6 +43,11 @@ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
 /// The window is the bound instance's (same pid, same start time).
 fn owned_by(h: HWND, target: TargetBinding) -> bool {
     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
+}
+
+pub(crate) fn foreground(target: TargetBinding) -> bool {
+    // SAFETY: read only. Check both PID and process creation time.
+    owned_by(unsafe { GetForegroundWindow() }, target)
 }
 
 /// The target's control that takes keys: the thread's focus window; when
@@ -266,6 +272,14 @@ impl Input for WinInput {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
+        if self.desktop
+            && events
+                .iter()
+                .any(|e| matches!(e, PlannedEvent::Unicode { .. } | PlannedEvent::KeyDown { .. }))
+        {
+            let target = target.ok_or("no_target_app")?;
+            super::ax::check_keyboard_target(focus_window(target)?, target, mode == Mode::Drive)?;
+        }
         match mode {
             Mode::Background => background(events, target.ok_or("no_target_app")?),
             Mode::Drive => self.drive(events, target),

@@ -52,6 +52,8 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
 
+pub type Prompt = fn(&str) -> std::sync::mpsc::Receiver<bool>;
+
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
     t: T,
@@ -72,6 +74,8 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) point: Option<fn(f64, f64)>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -99,6 +103,8 @@ impl<T: Transport> Client<T> {
             in_flight: Vec::new(),
             stopped: false,
             monitor: None,
+            prompt: None,
+            point: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -304,7 +310,11 @@ impl<T: Transport> Client<T> {
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = if let Some(prompt) = self.prompt {
+                    self.ask(prompt, &r.summary)?
+                } else {
+                    self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped
+                };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -363,11 +373,43 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    // Never wait on a modal dialog with a key or mouse button held.
+    fn ask(&mut self, prompt: Prompt, summary: &str) -> Result<bool, String> {
+        if self.stopped || !self.b.input.held().is_empty() {
+            self.release_input();
+            return Ok(false);
+        }
+        let reply = prompt(summary);
+        let until = Instant::now() + Duration::from_secs(50);
+        while Instant::now() < until {
+            let result = reply.recv_timeout(Duration::from_millis(50));
+            if self.poll_user()? != Decision::Ignore || self.stopped {
+                return Ok(false);
+            }
+            match result {
+                Ok(answer) => return Ok(answer),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(_) => (),
+            }
+        }
+        Ok(false)
+    }
+
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if self.cfg.mode == Mode::Guide
+            && let Some(show) = self.point
+            && let Some(target) = c.target
+            && let Some(seq) = c.frame_seq.or(c.seq)
+            && let Some((_, mapping)) = self.frames.iter().find(|(id, _)| *id == seq)
+            && !line.posts_input()
+        {
+            let (x, y) = mapping.to_global(target.x as i64, target.y as i64)?;
+            show(x, y);
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -586,5 +628,64 @@ impl<T: Transport> Client<T> {
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
         let _ = self.release_input();
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    use crate::fakes;
+    use crate::safety::UserEventKind;
+    use crate::transport::mem_pair;
+
+    #[test]
+    fn emergency_stop_overrides_a_simultaneous_prompt_approval() {
+        let (transport, _brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("desktop"), transport, fakes::backends(None).0);
+        let approve: Prompt = |_| {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            sender.send(true).unwrap();
+            receiver
+        };
+        assert!(c.ask(approve, "test").unwrap());
+        c.set_user_monitor(Box::new(|| {
+            [0.1, 0.2]
+                .into_iter()
+                .map(|t| UserEvent {
+                    kind: UserEventKind::KeyDown { escape: true },
+                    tag: 0,
+                    t,
+                })
+                .collect()
+        }));
+        assert!(!c.ask(approve, "test").unwrap());
+        assert!(c.stopped());
+    }
+
+    #[test]
+    fn guide_maps_points_from_the_referenced_frame_without_acting() {
+        let (transport, _brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("desktop"), transport, fakes::backends(None).0);
+        c.cfg.mode = Mode::Guide;
+        c.frames.push_back((
+            7,
+            Mapping {
+                region: [100., 200., 600., 400.],
+                frame: [300, 200],
+            },
+        ));
+        static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        c.point = Some(|x, y| {
+            assert_eq!((x, y), (121., 241.));
+            SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let mut cmd: WireCommand = serde_json::from_value(json!({
+            "cmd_id": "hint", "line":"point 10 20", "target":{"x":10,"y":20}, "frame_seq":7
+        }))
+        .unwrap();
+        assert_eq!(c.run(&cmd).unwrap()["via"], "noop");
+        assert!(SHOWN.load(std::sync::atomic::Ordering::Relaxed));
+        cmd.line = "click 10 20".into();
+        assert!(c.run(&cmd).is_err());
     }
 }

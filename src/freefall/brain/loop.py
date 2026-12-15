@@ -116,6 +116,7 @@ class BrainConfig:
     # refused here with feedback, and the rest of that turn is skipped: its
     # typing would land in the target app instead.
     background: bool = False
+    request_conversational_answer: bool = False  # Windows desktop shows say lines separately from completion notes
 
 
 # Shortcuts the system handles, not the app in front, per platform. Key names
@@ -1444,6 +1445,21 @@ class Brain:
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
             if self._done_summary is not None:
+                if (
+                    self.cfg.dry_run
+                    and self.cfg.request_conversational_answer
+                    and turn == 1
+                    and turn < self.cfg.max_turns
+                    and self._turn_verbs == {"done"}
+                    and not self.said
+                ):
+                    # One correction only. Never retry an action or a live turn.
+                    self.feedback.append(
+                        "Only a completion note was returned. Give the actual answer or screen description using "
+                        'say "..." now. Include visible details. Do not perform any actions.'
+                    )
+                    self._done_summary = None
+                    continue
                 summary = self._done_summary
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
