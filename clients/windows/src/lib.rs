@@ -54,6 +54,10 @@ pub fn disclosure(a: &Args) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if args.first().is_some_and(|s| s == "--desktop") {
+        return runner::exit_code(desktop::start(&args[1..]));
+    }
     let a = match runner::parse_args(&args) {
         Ok(a) => a,
         Err(e) => {
@@ -74,17 +78,39 @@ pub fn main() -> i32 {
 
 #[cfg(windows)]
 fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
+    interactive(a, None, output)
+}
+
+#[cfg(windows)]
+mod desktop;
+
+#[cfg(windows)]
+fn interactive(a: &Args, desktop: Option<runner::Desktop>, output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
+    if desktop.is_some() {
+        desktop::check_process(std::process::id())?;
+        if let Some(t) = target {
+            desktop::check_process(t.pid)?;
+        }
+    }
     let backends = win::backends(target)?;
+    let cancelled = desktop.as_ref().map(|_| desktop::watch_parent());
     let monitor = win::monitor::Monitor::start()?;
     let hooks = RunHooks {
         // Unused without --private (full screen binds nothing).
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
-        user_events: Box::new(move || monitor.drain()),
+        user_events: Box::new(move || {
+            if let Some(stop) = &cancelled
+                && stop.load(std::sync::atomic::Ordering::Acquire)
+            {
+                return desktop::stop_events();
+            }
+            monitor.drain()
+        }),
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    runner::run_interactive(CLIENT_NAME, a, backends, hooks, desktop, output)
 }
 
 #[cfg(not(windows))]

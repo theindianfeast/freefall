@@ -52,6 +52,8 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
 
+pub type Prompt = fn(&str) -> std::sync::mpsc::Receiver<bool>;
+
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
     t: T,
@@ -72,6 +74,8 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) point: Option<fn(f64, f64)>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -99,6 +103,8 @@ impl<T: Transport> Client<T> {
             in_flight: Vec::new(),
             stopped: false,
             monitor: None,
+            prompt: None,
+            point: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -304,7 +310,11 @@ impl<T: Transport> Client<T> {
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = if let Some(prompt) = self.prompt {
+                    self.ask(prompt, &r.summary)?
+                } else {
+                    self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped
+                };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -363,11 +373,43 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    // Never wait on a modal dialog with a key or mouse button held.
+    fn ask(&mut self, prompt: Prompt, summary: &str) -> Result<bool, String> {
+        if self.stopped || !self.b.input.held().is_empty() {
+            self.release_input();
+            return Ok(false);
+        }
+        let reply = prompt(summary);
+        let until = Instant::now() + Duration::from_secs(50);
+        while Instant::now() < until {
+            let result = reply.recv_timeout(Duration::from_millis(50));
+            if self.poll_user()? != Decision::Ignore || self.stopped {
+                return Ok(false);
+            }
+            match result {
+                Ok(answer) => return Ok(answer),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(_) => (),
+            }
+        }
+        Ok(false)
+    }
+
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if self.cfg.mode == Mode::Guide
+            && let Some(show) = self.point
+            && let Some(target) = c.target
+            && let Some(seq) = c.frame_seq.or(c.seq)
+            && let Some((_, mapping)) = self.frames.iter().find(|(id, _)| *id == seq)
+            && !line.posts_input()
+        {
+            let (x, y) = mapping.to_global(target.x as i64, target.y as i64)?;
+            show(x, y);
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }

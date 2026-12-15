@@ -159,6 +159,25 @@ pub fn run_with_output(
     a: &Args,
     backends: Backends,
     hooks: RunHooks,
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    run_interactive(client_name, a, backends, hooks, None, output)
+}
+
+/// Only an interactive client can supply the native consent and confirmation UI.
+pub struct Desktop {
+    pub token: String,
+    pub consent: fn(&str) -> bool,
+    pub prompt: crate::session::Prompt,
+    pub point: fn(f64, f64),
+}
+
+pub fn run_interactive(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
+    hooks: RunHooks,
+    desktop: Option<Desktop>,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
     // Don't submit a task the client would abandon at once.
@@ -174,8 +193,25 @@ pub fn run_with_output(
             name: name.clone(),
         };
     }
-    let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
+    if a.mode == Mode::Drive {
+        let ui = desktop.as_ref().ok_or("Drive needs interactive consent")?;
+        let name = a.private.as_deref().ok_or("Drive needs a private target")?;
+        if !(ui.consent)(name) {
+            return Err("Drive cancelled".into());
+        }
+        cfg.drive_consent = true;
+    }
+    let smoke_token = a.fake.then(|| std::env::var("FREEFALL_SESSION").ok()).flatten();
+    let t = WsTransport::connect_local(
+        &a.brain,
+        Duration::from_secs(5),
+        desktop.as_ref().map(|ui| ui.token.as_str()).or(smoke_token.as_deref()),
+    )?;
     let mut c = Client::new(cfg, t, backends);
+    if let Some(ui) = desktop {
+        c.prompt = Some(ui.prompt);
+        c.point = Some(ui.point);
+    }
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));

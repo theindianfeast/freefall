@@ -42,7 +42,12 @@ $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoH
 cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 Remove-Item Env:RUSTFLAGS
-Copy-Item (Join-Path $Root "clients\target\release\freefall-windows.exe") (Join-Path $Stage "bin")
+$Target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "clients\target" }
+Copy-Item (Join-Path $Target "release\freefall-windows.exe") (Join-Path $Stage "bin")
+$Desktop = Join-Path $Here "..\desktop"
+dotnet build (Join-Path $Desktop "Freefall.csproj") -c Release
+if ($LASTEXITCODE) { throw "desktop build failed" }
+Copy-Item (Join-Path $Desktop "bin\Release\net48\Freefall.exe*") $Stage
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
@@ -102,7 +107,7 @@ if ($Hits) {
 }
 
 Write-Host "4/4 MSI (WiX $WixVersion)"
-$Tools = Join-Path $Out "tools"
+$Tools = Join-Path $Out "tools-$WixVersion"
 if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
   dotnet tool install --tool-path $Tools wix --version $WixVersion
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
@@ -112,6 +117,7 @@ $Msi = Join-Path $Out "Freefall-$Version-x64.msi"
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 
 $Hash = (Get-FileHash -Algorithm SHA256 $Msi).Hash
+"$Hash  $(Split-Path -Leaf $Msi)" | Set-Content -Encoding ascii "$Msi.sha256"
 Write-Host "built $Msi"
 Write-Host "sha256 $Hash"
 Write-Host "Not signed and not published. Install for a test with: msiexec /i `"$Msi`""
