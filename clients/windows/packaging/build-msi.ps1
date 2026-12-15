@@ -113,8 +113,8 @@ if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
 $Msi = Join-Path $Out "Freefall-$Version-x64.msi"
-& (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
-if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+& (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi 2>&1 | Tee-Object -Variable wixLog
+if ($LASTEXITCODE -ne 0) { throw "wix build failed $($wixLog | Select-Object -Last 4)" }
 
 $Hash = (Get-FileHash -Algorithm SHA256 $Msi).Hash
 "$Hash  $(Split-Path -Leaf $Msi)" | Set-Content -Encoding ascii "$Msi.sha256"

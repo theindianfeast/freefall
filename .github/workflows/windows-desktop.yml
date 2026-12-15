@@ -6,6 +6,25 @@ on:
 permissions:
   contents: read
 jobs:
+  python:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - name: Python tests
+        run: |
+          python -m pytest -o addopts="" -q --tb=short 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/results.txt"
+          $code = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP/results.txt" | Where-Object { $_ -match '^(FAILED |ERROR |E +|[0-9]+ (passed|failed))' } | Select-Object -Last 40 | ForEach-Object {
+            Write-Output "::notice title=Python tests::$_"
+          }
+          exit $code
   installer:
     runs-on: windows-2025
     timeout-minutes: 55
@@ -26,8 +45,21 @@ jobs:
           python -m pip install -e ".[dev]"
           if ($LASTEXITCODE) { throw 'Python install failed' }
           "FREEFALL_PYTHON=$((Get-Command python).Source)" >> $env:GITHUB_ENV
-      - name: Python tests
-        run: python -m pytest
+      - name: Build unsigned x64 installer
+        run: |
+          try {
+            ./clients/windows/packaging/build-msi.ps1 -Version "0.3.${{ github.run_number }}" -PythonUrl 'https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-pc-windows-msvc-install_only.tar.gz' -PythonSha256 'f9dad5bbd14035202bf9598e2032ac15d3036b6ab3e1acaaa13d3f9986168b82'
+          } catch {
+            Write-Output "::error::$($_.Exception.Message)"
+            throw
+          }
+          $hash = Get-Content clients/windows/packaging/out/*.sha256
+          Write-Output "::notice title=Installer SHA-256::$hash"
+          $hash >> $env:GITHUB_STEP_SUMMARY
+      - name: Install, launch bundled demo and uninstall
+        run: |
+          try { ./clients/windows/packaging/test-msi.ps1 }
+          catch { Write-Output "::error::$($_.Exception.Message)"; throw }
       - name: Rust tests
         run: cargo test --locked --manifest-path clients/Cargo.toml -p freefall-client-core -p freefall-windows
       - name: Windows fixture, capture, hooks and input release
@@ -42,11 +74,6 @@ jobs:
           for t in $tests; do
             e2e --exact "$t" --test-threads=1 --nocapture
           done
-      - name: Build unsigned x64 installer
-        run: |
-          ./clients/windows/packaging/build-msi.ps1 -Version "0.3.${{ github.run_number }}" -PythonUrl 'https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.12.16%2B20261211-x86_64-pc-windows-msvc-install_only.tar.gz' -PythonSha256 'f9dad5bbd14035202bf9598e2032ac15d3036b6ab3e1acaaa13d3f9986168b82'
-      - name: Install, launch bundled demo and uninstall
-        run: ./clients/windows/packaging/test-msi.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Freefall-windows-x64-unsigned

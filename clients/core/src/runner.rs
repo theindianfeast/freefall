@@ -52,14 +52,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
+    // The desktop prompts on its own path. Never accept CLI consent.
     if a.mode == Mode::Drive {
         return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }
@@ -167,7 +160,7 @@ pub fn run_with_output(
 /// Only an interactive client can supply the native consent and confirmation UI.
 pub struct Desktop {
     pub token: String,
-    pub consent: fn(&str) -> bool,
+    pub consent: crate::session::Prompt,
     pub prompt: crate::session::Prompt,
     pub point: fn(f64, f64),
 }
@@ -176,7 +169,7 @@ pub fn run_interactive(
     client_name: &str,
     a: &Args,
     backends: Backends,
-    hooks: RunHooks,
+    mut hooks: RunHooks,
     desktop: Option<Desktop>,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
@@ -196,7 +189,25 @@ pub fn run_interactive(
     if a.mode == Mode::Drive {
         let ui = desktop.as_ref().ok_or("Drive needs interactive consent")?;
         let name = a.private.as_deref().ok_or("Drive needs a private target")?;
-        if !(ui.consent)(name) {
+        let reply = (ui.consent)(name);
+        let mut arbiter = crate::safety::InputArbiter::new();
+        let deadline = Instant::now() + Duration::from_secs(50);
+        let accepted = loop {
+            let response = reply.recv_timeout(Duration::from_millis(50));
+            if (hooks.user_events)()
+                .into_iter()
+                .any(|event| arbiter.observe(event, false) == crate::safety::Decision::KillAll)
+                || Instant::now() >= deadline
+            {
+                break false;
+            }
+            match response {
+                Ok(value) => break value,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break false,
+                Err(_) => (),
+            }
+        };
+        if !accepted {
             return Err("Drive cancelled".into());
         }
         cfg.drive_consent = true;
@@ -296,6 +307,45 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn desktop_drive_requires_a_target_consent_and_no_emergency_stop() {
+        use crate::safety::{UserEvent, UserEventKind};
+        fn yes(_: &str) -> std::sync::mpsc::Receiver<bool> {
+            let (send, recv) = std::sync::mpsc::channel();
+            send.send(true).unwrap();
+            recv
+        }
+        let mut a = parse_args(&s(&["--text", "test"])).unwrap();
+        a.mode = Mode::Drive;
+        let deny = |a: &Args, consent: crate::session::Prompt, hooks| {
+            let ui = Desktop {
+                token: "test".into(),
+                consent,
+                prompt: yes,
+                point: |_, _| {},
+            };
+            run_interactive("test", a, fakes::backends(None).0, hooks, Some(ui), |_| {}).unwrap_err()
+        };
+        assert_eq!(deny(&a, yes, RunHooks::fake()), "Drive needs a private target");
+        a.private = Some("editor".into());
+        assert_eq!(
+            deny(&a, |_| std::sync::mpsc::channel().1, RunHooks::fake()),
+            "Drive cancelled"
+        );
+        let mut hooks = RunHooks::fake();
+        hooks.user_events = Box::new(|| {
+            vec![
+                UserEvent {
+                    kind: UserEventKind::KeyDown { escape: true },
+                    tag: 0,
+                    t: 0.1
+                };
+                2
+            ]
+        });
+        assert_eq!(deny(&a, yes, hooks), "Drive cancelled");
     }
 
     #[test]

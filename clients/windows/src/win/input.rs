@@ -32,7 +32,8 @@ use crate::winlist;
 /// skips it and `release_all` lets go of it.
 #[derive(Default)]
 pub struct WinInput {
-    held: Held,
+    pub(super) held: Held,
+    pub(super) desktop: bool,
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -266,6 +267,14 @@ impl Input for WinInput {
         mode: Mode,
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
+        if self.desktop
+            && events
+                .iter()
+                .any(|e| matches!(e, PlannedEvent::Unicode { .. } | PlannedEvent::KeyDown { .. }))
+        {
+            let target = target.ok_or("no_target_app")?;
+            super::ax::check_keyboard_target(focus_window(target)?, target, mode == Mode::Drive)?;
+        }
         match mode {
             Mode::Background => background(events, target.ok_or("no_target_app")?),
             Mode::Drive => self.drive(events, target),

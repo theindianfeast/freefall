@@ -52,15 +52,18 @@ fn ask(text: &str) -> bool {
     }
 }
 
-fn consent(name: &str) -> bool {
-    ask(&format!(
+fn consent(name: &str) -> mpsc::Receiver<bool> {
+    dialog(format!(
         "Allow Drive for {name} for this task?\n\nFreefall can move the pointer, click and type. Close sensitive content first. Press Esc twice to stop. Hooks cannot see input in administrator windows."
     ))
 }
 
 fn prompt(summary: &str) -> mpsc::Receiver<bool> {
+    dialog(format!("Allow this action once?\n\n{summary}"))
+}
+
+fn dialog(text: String) -> mpsc::Receiver<bool> {
     let (tx, rx) = mpsc::channel();
-    let text = format!("Allow this action once?\n\n{summary}");
     std::thread::spawn(move || {
         let _ = tx.send(ask(&text));
     });

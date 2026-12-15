@@ -11,8 +11,8 @@ namespace Freefall
     {
         internal static readonly string[] Vendors = { "fake", "openai", "anthropic", "gemini", "openrouter" };
         internal static readonly string[] Defaults = { "demo", "gpt-4.1", "claude-sonnet-4-5", "gemini-2.5-flash", "openai/gpt-4.1" };
-        internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Freefall");
-        static readonly string FileName = Path.Combine(Root, "desktop.json");
+        internal static string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Freefall");
+        static string FileName => Path.Combine(Root, "desktop.json");
         const string Startup = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public int Vendor { get; set; }
         public string Model { get; set; } = "demo";
@@ -34,6 +34,29 @@ namespace Freefall
             File.WriteAllText(path, new JavaScriptSerializer().Serialize(this));
             if (File.Exists(FileName)) File.Replace(path, FileName, null);
             else File.Move(path, FileName);
+        }
+
+        internal static void VerifyStorage()
+        {
+            // The installed smoke test must never read or change a user's real settings.
+            var previous = Root;
+            Root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Root);
+            try
+            {
+                var check = new Profile { Vendor = 1, Model = "example" };
+                var sample = Guid.NewGuid().ToString("N");
+                check.Store(sample);
+                check.Save();
+                var saved = Load();
+                if (saved.Model != "example" || saved.ReadKey() != sample || File.ReadAllText(FileName).Contains(sample))
+                    throw new InvalidDataException("Profile round trip failed");
+            }
+            finally
+            {
+                Directory.Delete(Root, true);
+                Root = previous;
+            }
         }
 
         internal static bool AtLogin()

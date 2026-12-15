@@ -39,10 +39,17 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
 /// Capture, UI Automation, input and the process probe. `target` is the
 /// bound instance in Private mode; None for full screen.
 pub fn backends(target: Option<TargetBinding>) -> Result<Backends, String> {
+    session_backends(target, false)
+}
+
+pub(crate) fn session_backends(target: Option<TargetBinding>, desktop: bool) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target)?),
         ax: Box::new(ax::WinAx::new()?),
-        input: Box::new(input::WinInput::default()),
+        input: Box::new(input::WinInput {
+            desktop,
+            ..Default::default()
+        }),
         probe: Box::new(probe::WinProbe),
     })
 }

@@ -94,7 +94,7 @@ fn interactive(a: &Args, desktop: Option<runner::Desktop>, output: impl FnMut(St
             desktop::check_process(t.pid)?;
         }
     }
-    let backends = win::backends(target)?;
+    let backends = win::session_backends(target, desktop.is_some())?;
     let cancelled = desktop.as_ref().map(|_| desktop::watch_parent());
     let monitor = win::monitor::Monitor::start()?;
     let hooks = RunHooks {

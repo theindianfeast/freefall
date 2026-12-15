@@ -254,3 +254,30 @@ impl Accessibility for WinAx {
         Ok(act.via())
     }
 }
+
+/// Raw desktop keystrokes must not bypass the element password guard.
+/// Query only identity and password status, never the value.
+pub(super) fn check_keyboard_target(
+    window: windows::Win32::Foundation::HWND,
+    target: TargetBinding,
+    drive: bool,
+) -> Result<(), String> {
+    // SAFETY: COM initialized on the calling thread. A stale handle fails closed.
+    unsafe {
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?;
+        let element = if drive {
+            uia.GetFocusedElement()
+        } else {
+            uia.ElementFromHandle(window)
+        }
+        .map_err(err("keyboard target"))?;
+        if element.CurrentProcessId().map_err(err("keyboard owner"))? as u32 != target.pid
+            || element.CurrentIsPassword().map_err(err("password status"))?.as_bool()
+            || probe::start_time(target.pid) != Some(target.start_time)
+        {
+            return Err("Secure or off-target field".into());
+        }
+    }
+    Ok(())
+}

@@ -55,6 +55,7 @@ namespace Freefall
             StateChanged += (_, __) => {
                 if (WindowState == WindowState.Minimized) { StopMic(); Hide(); }
             };
+            Talk.LostMouseCapture += (_, __) => StopMic();
             Deactivated += (_, __) => StopMic();
             Closing += (_, e) => {
                 StopMic();
@@ -67,6 +68,7 @@ namespace Freefall
         {
             if (smoke)
             {
+                Profile.VerifyStorage();
                 TaskText.Text = "demo";
                 Begin(null, null);
                 return;
@@ -187,6 +189,7 @@ namespace Freefall
         async void Begin(object sender, RoutedEventArgs args)
         {
             if (worker != null || speech != null) return;
+            if (Settings.IsSelected) return;
             draft = TaskText.Text.Trim();
             var mode = modes[Mode.SelectedIndex];
             var app = Target.Text.Trim();
@@ -213,6 +216,18 @@ namespace Freefall
                 Activity.Text = smoke ? "Simulated capture" : "●  Capture · " + mode;
                 tray.Text = "Freefall • " + Activity.Text;
                 worker = Process.Start(info);
+                var current = worker;
+                var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(225) };
+                watchdog.Tick += (_, __) => {
+                    watchdog.Stop();
+                    if (worker == current && !current.HasExited)
+                    {
+                        // Only terminate the broker. Its pipe closes and Rust releases held input.
+                        try { current.Kill(); } catch (InvalidOperationException) { }
+                        Status.Text = "Backend timed out.";
+                    }
+                };
+                watchdog.Start();
                 worker.BeginErrorReadLine();
                 byte[] bytes = Encoding.UTF8.GetBytes(json + "\n");
                 await worker.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
@@ -220,6 +235,7 @@ namespace Freefall
                 string line;
                 while ((line = await worker.StandardOutput.ReadLineAsync()) != null) Receive(line);
                 await System.Threading.Tasks.Task.Run(() => worker.WaitForExit());
+                watchdog.Stop();
                 failed |= worker.ExitCode != 0;
                 Status.Text = stopping ? "Cancelled" : failed ? "Task failed. " + Status.Text : "Finished";
             }
@@ -250,7 +266,9 @@ namespace Freefall
             if (worker == null || stopping) return;
             stopping = true;
             Status.Text = "Stopping and releasing input…";
-            try { worker.StandardInput.Close(); } catch (IOException) { }
+            try { worker.StandardInput.Close(); }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
         }
 
         void Receive(string line)

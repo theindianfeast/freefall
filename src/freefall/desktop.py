@@ -34,8 +34,8 @@ class DesktopSession(Session):
             notify("status", data["label"])
         elif kind == "error":
             notify("error", redact(data["message"]))
-        elif kind == "task.updated" and data.get("detail"):
-            notify("detail", redact(data["detail"]))
+        elif kind == "task.updated" and data.get("state") == "done" and data.get("notes"):
+            notify("detail", redact(str(data["notes"])))
 
 
 class DesktopHub(Hub):
@@ -48,7 +48,11 @@ class DesktopHub(Hub):
 
     async def websocket(self, ws):
         headers = ws.request.headers.get_all("Authorization")
-        if self.connected.is_set() or len(headers) != 1 or not hmac.compare_digest(headers[0].encode(), self.token.encode()):
+        if (
+            self.connected.is_set()
+            or len(headers) != 1
+            or not hmac.compare_digest(headers[0].encode(), self.token.encode())
+        ):
             await ws.close(1008, "Unauthorized")
             return
         self.connected.set()
@@ -89,7 +93,11 @@ async def points(stream):
 async def run(request, client, stop, smoke=False):
     cfg = configure(request)
     hub = DesktopHub(cfg)
-    env = {k: v for k, v in os.environ.items() if not k.upper().endswith("_API_KEY")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() in {"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "PATH", "LANG"}
+    }
     env["FREEFALL_SESSION"] = hub.token
     env["FREEFALL_REQUEST"] = request["text"]
     if request["vendor"] != "fake":
@@ -101,7 +109,12 @@ async def run(request, client, stop, smoke=False):
         if smoke:
             args = ["--fake", "--brain", f"ws://127.0.0.1:{port}/v1/session", "--text", "demo"]
         proc = await asyncio.create_subprocess_exec(
-            str(client), *args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            str(client),
+            *args,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         finished = asyncio.create_task(proc.wait())
