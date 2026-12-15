@@ -4,7 +4,7 @@
   build-msi.ps1, which stages the files and passes the two variables below.
   Per-machine install into Program Files; bin\ goes on PATH.
 
-  Not built or installed on a real machine yet (see ../README.md).
+  The Windows desktop workflow exercises installation and removal.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package

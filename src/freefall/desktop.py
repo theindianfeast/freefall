@@ -85,6 +85,8 @@ def configure(request):
 
 async def points(stream):
     while line := await stream.readline():
+        if line.strip() == b"STOPPED":
+            notify("stopped", "Stopped by user")
         fields = line.split()
         if len(fields) == 3 and fields[0] == b"POINT":
             notify("point", [float(fields[1]), float(fields[2])])

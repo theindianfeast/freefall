@@ -109,5 +109,9 @@ pub fn start(args: &[String]) -> Result<(), String> {
         prompt,
         point: |x, y| println!("POINT {x} {y}"),
     };
-    interactive(&a, Some(ui), |_| {})
+    interactive(&a, Some(ui), |line| {
+        if line.starts_with("stopped:") {
+            println!("STOPPED");
+        }
+    })
 }

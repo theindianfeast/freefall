@@ -189,7 +189,6 @@ namespace Freefall
         async void Begin(object sender, RoutedEventArgs args)
         {
             if (worker != null || speech != null) return;
-            if (Settings.IsSelected) return;
             draft = TaskText.Text.Trim();
             var mode = modes[Mode.SelectedIndex];
             var app = Target.Text.Trim();
@@ -277,6 +276,7 @@ namespace Freefall
             var value = data["value"];
             switch ((string)data["kind"])
             {
+                case "stopped": stopping = true; break;
                 case "reply": replied = true; Answer.AppendText(value + "\n"); break;
                 case "detail": Answer.AppendText(value + "\n"); break;
                 case "status": if (!stopping && !failed) Status.Text = value.ToString(); break;

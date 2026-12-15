@@ -226,7 +226,9 @@ pub fn run_interactive(
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
-    c.capture_once()?;
+    if !c.capture_once()? && c.prompt.is_some() {
+        return Err("No frame available. Restore the target window and try again.".into());
+    }
     let outcome = match &a.text {
         None => Ok(()), // a connection check
         Some(text) => {

@@ -630,3 +630,62 @@ impl<T: Transport> Drop for Client<T> {
         let _ = self.release_input();
     }
 }
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    use crate::fakes;
+    use crate::safety::UserEventKind;
+    use crate::transport::mem_pair;
+
+    #[test]
+    fn emergency_stop_overrides_a_simultaneous_prompt_approval() {
+        let (transport, _brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("desktop"), transport, fakes::backends(None).0);
+        let approve: Prompt = |_| {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            sender.send(true).unwrap();
+            receiver
+        };
+        assert!(c.ask(approve, "test").unwrap());
+        c.set_user_monitor(Box::new(|| {
+            [0.1, 0.2]
+                .into_iter()
+                .map(|t| UserEvent {
+                    kind: UserEventKind::KeyDown { escape: true },
+                    tag: 0,
+                    t,
+                })
+                .collect()
+        }));
+        assert!(!c.ask(approve, "test").unwrap());
+        assert!(c.stopped());
+    }
+
+    #[test]
+    fn guide_maps_points_from_the_referenced_frame_without_acting() {
+        let (transport, _brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("desktop"), transport, fakes::backends(None).0);
+        c.cfg.mode = Mode::Guide;
+        c.frames.push_back((
+            7,
+            Mapping {
+                region: [100., 200., 600., 400.],
+                frame: [300, 200],
+            },
+        ));
+        static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        c.point = Some(|x, y| {
+            assert_eq!((x, y), (121., 241.));
+            SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let mut cmd: WireCommand = serde_json::from_value(json!({
+            "cmd_id": "hint", "line":"point 10 20", "target":{"x":10,"y":20}, "frame_seq":7
+        }))
+        .unwrap();
+        assert_eq!(c.run(&cmd).unwrap()["via"], "noop");
+        assert!(SHOWN.load(std::sync::atomic::Ordering::Relaxed));
+        cmd.line = "click 10 20".into();
+        assert!(c.run(&cmd).is_err());
+    }
+}

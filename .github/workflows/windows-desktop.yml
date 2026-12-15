@@ -21,8 +21,11 @@ jobs:
         run: |
           python -m pytest -o addopts="" -q --tb=short 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/results.txt"
           $code = $LASTEXITCODE
-          Get-Content "$env:RUNNER_TEMP/results.txt" | Where-Object { $_ -match '^(FAILED |ERROR |E +|[0-9]+ (passed|failed))' } | Select-Object -Last 40 | ForEach-Object {
-            Write-Output "::notice title=Python tests::$_"
+          $lines = Get-Content "$env:RUNNER_TEMP/results.txt"
+          $summary = $lines | Select-Object -Last 1
+          Write-Output "::notice title=Python result::$summary"
+          $lines | Where-Object { $_ -match '^(FAILED |ERROR )' } | Group-Object { ($_ -split '\[')[0] } | ForEach-Object {
+            Write-Output "::error title=Python test::$($_.Group[0])"
           }
           exit $code
   installer:
@@ -74,10 +77,15 @@ jobs:
           for t in $tests; do
             e2e --exact "$t" --test-threads=1 --nocapture
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Upload unsigned MSI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: Freefall-windows-x64-unsigned
+          archive: false
           if-no-files-found: error
-          path: |
-            clients/windows/packaging/out/*.msi
-            clients/windows/packaging/out/*.sha256
+          path: clients/windows/packaging/out/*.msi
+      - name: Upload SHA-256 checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          archive: false
+          if-no-files-found: error
+          path: clients/windows/packaging/out/*.sha256

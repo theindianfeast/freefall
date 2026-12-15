@@ -417,6 +417,14 @@ class SafetyGate:
         return "mouse" in set(held) | self.held
 
     def _combo(self, keys: set[str]) -> Verdict | None:
+        # Key parsing uses the host keyboard. Evaluate destructive chords
+        # using the client keyboard, including split and right-hand modifiers.
+        # A Windows host maps literal Delete to forwarddelete, while a Mac
+        # host can send the same key as delete to a Windows client.
+        if self.platform == "macos" and "cmd" in keys and "forwarddelete" in keys:
+            keys = (keys - {"forwarddelete"}) | {"delete"}
+        elif self.platform != "macos" and "shift" in keys and "delete" in keys and "cmd" not in keys:
+            keys = (keys - {"delete"}) | {"forwarddelete"}
         combo = "+".join(sorted(keys))
         if any(c <= keys for c in self.confirm_combos):
             return Verdict("confirm", f"deletes: {combo}")
