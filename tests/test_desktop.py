@@ -98,7 +98,7 @@ def test_cancel_closes_child_pipe_and_waits(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "model", ["gemini-2.5-flash", "models/gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
+    "model", ["gemini-2.5-flash", "models/gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-4-hydrogen"]
 )
 def test_desktop_gemini_probe(monkeypatch, capsys, model):
     import httpx
@@ -128,6 +128,13 @@ def test_desktop_gemini_probe(monkeypatch, capsys, model):
         str(req.url)
         == f"https://generativelanguage.googleapis.com/v1beta/models/{model.removeprefix('models/')}:streamGenerateContent?alt=sse"
     )
+    thinking = json.loads(req.content)["generationConfig"]["thinkingConfig"]
+    if model == "gemini-4-hydrogen":
+        assert thinking == {"thinkingLevel": "low"}
+    elif "flash-lite" in model:
+        assert thinking == {"thinkingLevel": "minimal"}
+    else:
+        assert thinking == {"thinkingBudget": 0}
     assert b"private task" not in req.content and b"saved-key" not in req.content
     assert json.loads(req.content)["contents"][0]["parts"][0]["inline_data"]["mime_type"] == "image/jpeg"
     output = capsys.readouterr().out
@@ -156,3 +163,24 @@ def test_desktop_safe_errors(reason, expected, capsys):
     asyncio.run(session.emit("error", code="error", message=reason + " private prompt x-goog-api-key: sensitive"))
     output = capsys.readouterr().out
     assert expected in output and "private" not in output and "sensitive" not in output
+
+
+def test_connection_rejects_quota_without_echoing_body(monkeypatch, capsys):
+    import httpx
+    from freefall import desktop
+    from freefall.providers import _http
+
+    monkeypatch.setenv("FREEFALL_DESKTOP_KEY", "old-key")
+
+    def quota(req):
+        return httpx.Response(429, json={"error": {"message": "private account: abc123 secret-key"}})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(quota)) as client:
+            monkeypatch.setattr(_http, "client", lambda base_url: client)
+            return await desktop.test_connection(dict(vendor="gemini", key="secret-key", model="gemini-3.5-flash-lite"))
+
+    assert asyncio.run(check()) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["kind"] == "error" and "429" in result["value"]
+    assert "abc123" not in result["value"] and "secret-key" not in result["value"]

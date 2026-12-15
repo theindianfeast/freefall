@@ -47,6 +47,7 @@ namespace Freefall
             Vendor.ItemsSource = Profile.Vendors;
             Vendor.SelectionChanged += (_, __) => {
                 Key.Clear();
+                GeminiHint.Visibility = Vendor.SelectedItem as string == "gemini" ? Visibility.Visible : Visibility.Collapsed;
                 if (Vendor.SelectedIndex >= 0) Model.Text = Profile.Defaults[Vendor.SelectedIndex];
             };
             Mode.SelectionChanged += (_, __) => Describe();

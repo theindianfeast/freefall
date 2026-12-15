@@ -10,7 +10,7 @@ namespace Freefall
     public class Profile
     {
         internal static readonly string[] Vendors = { "fake", "openai", "anthropic", "gemini", "openrouter" };
-        internal static readonly string[] Defaults = { "demo", "gpt-4.1", "claude-sonnet-4-5", "gemini-3.1-flash-lite", "openai/gpt-4.1" };
+        internal static readonly string[] Defaults = { "demo", "gpt-4.1", "claude-sonnet-4-5", "gemini-3.5-flash-lite", "openai/gpt-4.1" };
         internal static string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Freefall");
         static string FileName => Path.Combine(Root, "desktop.json");
         const string Startup = @"Software\Microsoft\Windows\CurrentVersion\Run";
