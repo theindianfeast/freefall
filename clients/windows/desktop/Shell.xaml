@@ -81,10 +81,20 @@
       <Button DockPanel.Dock="Right" Content="Remove key" Click="RemoveKey"/>
       <PasswordBox x:Name="Key" Padding="10" Margin="0,0,10,0"/>
      </DockPanel>
+     <WrapPanel>
+      <Button Content="Test connection" Click="TestConnection"/>
+      <TextBlock VerticalAlignment="Center" Text="Uses the entered or saved key. Settings are not saved."/>
+     </WrapPanel>
      <CheckBox x:Name="Microphone" Content="Enable push-to-talk with Windows desktop speech recognition"/>
      <CheckBox x:Name="Auto" Content="Launch Freefall when I sign in"/>
      <TextBlock TextWrapping="Wrap" Margin="0,8,0,18" Text="Allow desktop microphone access in Windows privacy settings. Only the reviewed transcript enters a task. History stays in memory until you quit. Minimize to hide in the tray."/>
      <Button Content="Save settings" Click="Save" HorizontalAlignment="Left" Background="#254ECC" Foreground="White"/>
+     <Expander Header="Diagnostic log · this session only" Margin="0,15,0,0">
+      <StackPanel>
+       <TextBox x:Name="Diagnostics" AutomationProperties.Name="Connection and task diagnostics" IsReadOnly="True" TextWrapping="Wrap" Height="120" VerticalScrollBarVisibility="Auto"/>
+       <Button Content="Clear diagnostics" Click="ClearDiagnostics" HorizontalAlignment="Left"/>
+      </StackPanel>
+     </Expander>
     </StackPanel></ScrollViewer>
    </TabItem>
   </TabControl>

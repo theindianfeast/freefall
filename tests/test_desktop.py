@@ -95,3 +95,64 @@ def test_cancel_closes_child_pipe_and_waits(monkeypatch):
         assert child.waited
 
     asyncio.run(asyncio.wait_for(exercise(), 5))
+
+
+@pytest.mark.parametrize(
+    "model", ["gemini-2.5-flash", "models/gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
+)
+def test_desktop_gemini_probe(monkeypatch, capsys, model):
+    import httpx
+    from freefall import desktop
+    from freefall.providers import _http
+
+    monkeypatch.setenv("GEMINI_API_KEY", "wrong-key")
+    monkeypatch.setenv("FREEFALL_DESKTOP_KEY", "old-key")
+    monkeypatch.delenv("FREEFALL_GEMINI_BASE_URL", raising=False)
+    seen = []
+
+    def respond(req):
+        seen.append(req)
+        return httpx.Response(200, text='data: {"candidates":[{"content":{"parts":[{"text":"private reply"}]}}]}\n\n')
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            monkeypatch.setattr(_http, "client", lambda base_url: client)
+            return await desktop.test_connection(
+                dict(vendor="gemini", key=" saved-key ", model=model, text="private task")
+            )
+
+    assert asyncio.run(check()) == 0
+    (req,) = seen
+    assert req.headers["x-goog-api-key"] == "saved-key"
+    assert (
+        str(req.url)
+        == f"https://generativelanguage.googleapis.com/v1beta/models/{model.removeprefix('models/')}:streamGenerateContent?alt=sse"
+    )
+    assert b"private task" not in req.content and b"saved-key" not in req.content
+    assert json.loads(req.content)["contents"][0]["parts"][0]["inline_data"]["mime_type"] == "image/jpeg"
+    output = capsys.readouterr().out
+    assert "Connected" in output and "private" not in output and "saved-key" not in output
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("HTTP 400 API key not valid", "Authentication"),
+        ("HTTP 401", "Authentication"),
+        ("HTTP 403", "Access denied"),
+        ("HTTP 404", "Model unavailable"),
+        ("HTTP 429", "Quota"),
+        ("RESOURCE_EXHAUSTED", "Quota"),
+        ("HTTP 503", "unavailable"),
+        ("ConnectError", "Network"),
+        ("ReadTimeout", "timed out"),
+        ("certificate verify failed", "TLS"),
+    ],
+)
+def test_desktop_safe_errors(reason, expected, capsys):
+    from freefall.desktop import DesktopSession
+
+    session = DesktopSession(configure(DEMO))
+    asyncio.run(session.emit("error", code="error", message=reason + " private prompt x-goog-api-key: sensitive"))
+    output = capsys.readouterr().out
+    assert expected in output and "private" not in output and "sensitive" not in output

@@ -69,6 +69,9 @@ namespace Freefall
             if (smoke)
             {
                 Profile.VerifyStorage();
+                Receive("{\"kind\":\"error\",\"value\":\"Quota reached\"}");
+                Receive("{\"kind\":\"client_error\",\"value\":\"Client stopped\"}");
+                if (Status.Text != "Quota reached") throw new InvalidDataException("Lost provider failure");
                 TaskText.Text = "demo";
                 Begin(null, null);
                 return;
@@ -186,6 +189,75 @@ namespace Freefall
         void Reset(object sender, RoutedEventArgs args) { TaskText.Clear(); Answer.Clear(); }
         void Forget(object sender, RoutedEventArgs args) { History.Clear(); Answer.Clear(); }
 
+        string failureDetail;
+
+        static ProcessStartInfo Broker(string option)
+        {
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            return new ProcessStartInfo(Path.Combine(root, @"brain\python\python.exe"), "-I -B -m freefall.desktop" + option) {
+                WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+        }
+
+        void ClearDiagnostics(object sender, RoutedEventArgs args) { Diagnostics.Clear(); }
+
+        // Only fixed outcomes from the broker. Never record task data, model text or stderr.
+        void Log(int vendor, string operation, string outcome)
+        {
+            var line = DateTime.Now.ToString("HH:mm:ss") + "  " + Profile.Vendors[vendor] + "  " + operation + "  " + outcome;
+            Diagnostics.Text = line + Environment.NewLine + Diagnostics.Text;
+            if (Diagnostics.Text.Length > 16000) Diagnostics.Text = Diagnostics.Text.Substring(0, 16000);
+        }
+
+        async void TestConnection(object sender, RoutedEventArgs args)
+        {
+            if (worker != null || speech != null) return;
+            int index = Vendor.SelectedIndex;
+            if (index <= 0) { Status.Text = "Local demo needs no connection."; return; }
+            string vendor = Profile.Vendors[index], model = Model.Text.Trim();
+            if (model.Length == 0) { Status.Text = "Enter a model ID."; return; }
+            if (MessageBox.Show(this, "Send a generated white square and a short test prompt to " + vendor +
+                "? This may use quota. No screen, microphone or task data is sent.", "Test connection",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            try
+            {
+                string key = Key.Password.Trim();
+                if (key.Length == 0) key = new Profile { Vendor = index }.ReadKey();
+                if (key.Length == 0) { Status.Text = "Enter an API key first."; return; }
+                var json = new JavaScriptSerializer().Serialize(new { vendor, model, key });
+                Settings.IsEnabled = Start.IsEnabled = Talk.IsEnabled = false;
+                Status.Text = "Testing connection…";
+                stopping = false;
+                worker = Process.Start(Broker(" --test-connection"));
+                var current = worker;
+                current.BeginErrorReadLine();
+                byte[] bytes = Encoding.UTF8.GetBytes(json + "\n");
+                await current.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length);
+                current.StandardInput.Close();
+                var output = current.StandardOutput.ReadToEndAsync();
+                if (!await System.Threading.Tasks.Task.Run(() => current.WaitForExit(40000)))
+                {
+                    current.Kill();
+                    Status.Text = "Connection test timed out.";
+                    return;
+                }
+                var result = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string, string>>(await output);
+                Status.Text = result != null && (result["kind"] == "error" || (current.ExitCode == 0 && result["kind"] == "status"))
+                    ? result["value"] : "Connection test failed. Check the installation.";
+            }
+            catch { Status.Text = "Could not test connection. Check the saved key and installation."; }
+            finally
+            {
+                Log(index, "Connection", Status.Text);
+                worker?.Dispose();
+                worker = null;
+                Settings.IsEnabled = Start.IsEnabled = true;
+                Talk.IsEnabled = profile.Microphone;
+                if (closing) Close();
+            }
+        }
+
         async void Begin(object sender, RoutedEventArgs args)
         {
             if (worker != null || speech != null) return;
@@ -201,11 +273,8 @@ namespace Freefall
                 var key = profile.ReadKey();
                 if (profile.Vendor != 0 && key.Length == 0) { Status.Text = "Save an API key in Settings."; return; }
                 var json = new JavaScriptSerializer().Serialize(new { vendor = Profile.Vendors[profile.Vendor], model = profile.Model, mode, app, text = draft, key });
-                string root = AppDomain.CurrentDomain.BaseDirectory;
-                var info = new ProcessStartInfo(Path.Combine(root, @"brain\python\python.exe"), "-I -B -m freefall.desktop" + (smoke ? " --smoke" : "")) {
-                    WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false,
-                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-                };
+                var info = Broker(smoke ? " --smoke" : "");
+                failureDetail = null;
                 stopping = replied = failed = false;
                 Options.IsEnabled = Clear.IsEnabled = Start.IsEnabled = Settings.IsEnabled = Talk.IsEnabled = false;
                 Stop.IsEnabled = true;
@@ -236,7 +305,7 @@ namespace Freefall
                 await System.Threading.Tasks.Task.Run(() => worker.WaitForExit());
                 watchdog.Stop();
                 failed |= worker.ExitCode != 0;
-                Status.Text = stopping ? "Cancelled" : failed ? "Task failed. " + Status.Text : "Finished";
+                Status.Text = stopping ? "Cancelled" : failed ? "Task failed. " + (failureDetail ?? Status.Text) : "Finished";
             }
             catch
             {
@@ -248,6 +317,7 @@ namespace Freefall
             {
                 worker?.Dispose();
                 worker = null;
+                Log(profile.Vendor, "Task", stopping ? "Cancelled" : failed ? failureDetail ?? "Client failed" : "Finished");
                 History.Text = DateTime.Now.ToShortTimeString() + "   " + mode + "   ·   " + Status.Text + "\n" + draft + "\n" + Answer.Text + "\n\n" + History.Text;
                 Options.IsEnabled = Clear.IsEnabled = Start.IsEnabled = Settings.IsEnabled = true;
                 Talk.IsEnabled = profile.Microphone;
@@ -280,7 +350,15 @@ namespace Freefall
                 case "reply": replied = true; Answer.AppendText(value + "\n"); break;
                 case "detail": Answer.AppendText(value + "\n"); break;
                 case "status": if (!stopping && !failed) Status.Text = value.ToString(); break;
-                case "error": failed = true; Status.Text = value.ToString(); break;
+                case "client_error":
+                    if (!failed) Status.Text = value.ToString();
+                    failed = true;
+                    break;
+                case "error":
+                    failed = true;
+                    if (failureDetail == null) failureDetail = value.ToString();
+                    Status.Text = failureDetail;
+                    break;
                 case "point":
                     var xy = (System.Collections.ArrayList)value;
                     Mark(Convert.ToDouble(xy[0]), Convert.ToDouble(xy[1]));
