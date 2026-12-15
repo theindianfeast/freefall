@@ -184,3 +184,79 @@ def test_connection_rejects_quota_without_echoing_body(monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["kind"] == "error" and "429" in result["value"]
     assert "abc123" not in result["value"] and "secret-key" not in result["value"]
+
+
+def test_description_recovers_from_summary_only_and_hides_completion(capsys):
+    from freefall.desktop import DesktopSession
+    from freefall.providers.fake import FakeProvider
+    from freefall.types import Frame
+
+    async def exercise():
+        session = DesktopSession(configure(DEMO))
+        session.platform = "windows"
+        session.ring.push(Frame(b"fake", 640, 480, session.clock.now()))
+        provider = FakeProvider(
+            script=[
+                'done "Described what is visible on the screen"\n',
+                'say "A blank Notepad document is open."\nsay "The File menu is visible."\ndone "Described it"\n',
+            ]
+        )
+        brain = session.brain(planning=True, model=provider)
+        task = session.tasks.add("Describe my screen", activate=True)
+        session.user_tasks.add(task.id)
+        await session.plan(brain, task)
+        assert len(provider.calls) == 2
+
+    asyncio.run(exercise())
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["value"] for e in events if e["kind"] in ("reply", "detail", "error")] == [
+        "A blank Notepad document is open.",
+        "The File menu is visible.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("off_target_window: the target app is not in front", "Typing blocked"),
+        ("off_target_window", "outside the private app"),
+        ("bad_command: release Shift, Ctrl, Alt and Win", "Release Shift"),
+        ("stale_target", "screen changed"),
+        ("input: Windows blocked input", "Windows blocked"),
+    ],
+)
+def test_drive_reports_safe_client_reason(reason, expected, capsys, monkeypatch):
+    from freefall.desktop import DesktopSession, Session
+
+    async def reject(*args, **kwargs):
+        return {"ok": False, "error": reason + ": secret sentence"}
+
+    monkeypatch.setattr(Session, "request", reject)
+
+    async def exercise():
+        session = DesktopSession(configure(DEMO))
+        session.mode = "drive"
+        await session.request("c_1", "computer.commands", 30)
+        await session.emit("error", code="stopped", message="private title")
+
+    asyncio.run(exercise())
+    output = capsys.readouterr().out
+    assert expected in output and "secret sentence" not in output and "private title" not in output
+
+
+def test_drive_declined_confirmation_is_distinct(monkeypatch, capsys):
+    from freefall.desktop import DesktopSession, Session
+
+    async def decline(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(Session, "request", decline)
+
+    async def exercise():
+        session = DesktopSession(configure(DEMO))
+        await session.request("x", "confirm.request", 60)
+        await session.emit("error", code="instant", message="secret text")
+
+    asyncio.run(exercise())
+    output = capsys.readouterr().out
+    assert "not confirmed" in output and "secret text" not in output

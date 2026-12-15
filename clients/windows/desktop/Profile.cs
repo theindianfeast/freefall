@@ -46,6 +46,14 @@ namespace Freefall
             {
                 var check = new Profile { Vendor = 1, Model = "example" };
                 var sample = Guid.NewGuid().ToString("N");
+                Lifecycle.Enabled = true;
+                Lifecycle.Record(Lifecycle.Event.DispatcherFailure, new InvalidOperationException(sample));
+                Lifecycle.Record(Lifecycle.Event.MinimizedToTray);
+                var log = Lifecycle.Read();
+                if (log.Contains(sample) || !log.Contains("DispatcherFailure") || !log.Contains("MinimizedToTray"))
+                    throw new InvalidDataException("Unsafe or missing lifecycle diagnostics");
+                Lifecycle.Clear();
+                if (Lifecycle.Read().Length != 0) throw new InvalidDataException("Lifecycle log was not cleared");
                 check.Store(sample);
                 check.Save();
                 var saved = Load();
@@ -54,6 +62,7 @@ namespace Freefall
             }
             finally
             {
+                Lifecycle.Enabled = false;
                 Directory.Delete(Root, true);
                 Root = previous;
             }

@@ -22,20 +22,31 @@ namespace Freefall
         SpeechRecognitionEngine speech;
         bool recording, stopping, closing, replied, failed;
         string draft;
-        Window marker;
+        readonly System.Collections.Generic.List<Window> markers = new System.Collections.Generic.List<Window>();
+        readonly DispatcherTimer markerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        bool trayNotice;
 
         [STAThread]
         public static int Main(string[] args)
         {
             bool test = args.Length == 1 && args[0] == "--smoke";
+            Lifecycle.Enabled = !test;
+            Lifecycle.Record(Lifecycle.Event.Started);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                Lifecycle.Record(Lifecycle.Event.UnhandledFailure, e.ExceptionObject as Exception);
             try
             {
                 var app = new Application();
-                return app.Run(new Shell(test));
+                // Record fatal exceptions without letting a damaged process continue to drive input.
+                app.DispatcherUnhandledException += (_, e) => Lifecycle.Record(Lifecycle.Event.DispatcherFailure, e.Exception);
+                int exit = app.Run(new Shell(test));
+                Lifecycle.Record(Lifecycle.Event.Exited, code: exit);
+                return exit;
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                if (!test) MessageBox.Show("Freefall couldn't start. Repair the installation or check Windows settings.", "Freefall");
+                Lifecycle.Record(Lifecycle.Event.MainFailure, error);
+                if (!test) MessageBox.Show("Freefall stopped unexpectedly. Check Settings > Diagnostics after restarting.", "Freefall");
                 return 1;
             }
         }
@@ -53,8 +64,20 @@ namespace Freefall
             Mode.SelectionChanged += (_, __) => Describe();
             Target.TextChanged += (_, __) => Describe();
             Loaded += Ready;
+            markerTimer.Tick += ClearMarkers;
             StateChanged += (_, __) => {
-                if (WindowState == WindowState.Minimized) { StopMic(); Hide(); }
+                if (WindowState == WindowState.Minimized && tray.Visible)
+                {
+                    StopMic();
+                    Hide();
+                    Lifecycle.Record(Lifecycle.Event.MinimizedToTray);
+                    if (!trayNotice)
+                    {
+                        trayNotice = true;
+                        try { tray.ShowBalloonTip(4000, "Freefall is still running", "Double-click the tray icon to restore the window.", Forms.ToolTipIcon.Info); }
+                        catch (System.ComponentModel.Win32Exception) { Restore(); }
+                    }
+                }
             };
             Talk.LostMouseCapture += (_, __) => StopMic();
             Deactivated += (_, __) => StopMic();
@@ -62,7 +85,7 @@ namespace Freefall
                 StopMic();
                 if (worker != null) { e.Cancel = true; closing = true; Cancel(null, null); }
             };
-            Closed += (_, __) => { marker?.Close(); speech?.Dispose(); tray.Dispose(); };
+            Closed += (_, __) => { Lifecycle.Record(Lifecycle.Event.WindowClosed); ClearMarkers(null, null); speech?.Dispose(); tray.Dispose(); };
         }
 
         void Ready(object sender, RoutedEventArgs args)
@@ -73,6 +96,13 @@ namespace Freefall
                 Receive("{\"kind\":\"error\",\"value\":\"Quota reached\"}");
                 Receive("{\"kind\":\"client_error\",\"value\":\"Client stopped\"}");
                 if (Status.Text != "Quota reached") throw new InvalidDataException("Lost provider failure");
+                Mode.SelectedIndex = 1;
+                Receive("{\"kind\":\"point\",\"value\":[120,120]}");
+                Receive("{\"kind\":\"point\",\"value\":[240,240]}");
+                if (markers.Count != 2 || !markerTimer.IsEnabled || markerTimer.Interval.TotalSeconds < 15)
+                    throw new InvalidDataException("Guide markers not retained");
+                ClearMarkers(null, null);
+                Mode.SelectedIndex = 0;
                 TaskText.Text = "demo";
                 Begin(null, null);
                 return;
@@ -83,7 +113,7 @@ namespace Freefall
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add("Open Freefall", null, (_, __) => Restore());
             menu.Items.Add("Stop task", null, (_, __) => Cancel(null, null));
-            menu.Items.Add("Quit", null, (_, __) => Close());
+            menu.Items.Add("Quit", null, (_, __) => { Lifecycle.Record(Lifecycle.Event.QuitRequested); Close(); });
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
             try
@@ -107,7 +137,7 @@ namespace Freefall
             Describe();
         }
 
-        void Restore() { Show(); WindowState = WindowState.Normal; Activate(); }
+        void Restore() { Show(); WindowState = WindowState.Normal; Activate(); Lifecycle.Record(Lifecycle.Event.Restored); }
 
         void Describe()
         {
@@ -201,7 +231,19 @@ namespace Freefall
             };
         }
 
-        void ClearDiagnostics(object sender, RoutedEventArgs args) { Diagnostics.Clear(); }
+        void ShowLifecycle(object sender, RoutedEventArgs args)
+        {
+            try { CrashLog.Text = Lifecycle.Read(); CrashLog.ScrollToEnd(); }
+            catch { Status.Text = "Could not read the lifecycle log."; }
+        }
+
+        void ClearDiagnostics(object sender, RoutedEventArgs args)
+        {
+            Diagnostics.Clear();
+            CrashLog.Clear();
+            try { Lifecycle.Clear(); }
+            catch { Status.Text = "Could not clear the lifecycle log."; }
+        }
 
         // Only fixed outcomes from the broker. Never record task data, model text or stderr.
         void Log(int vendor, string operation, string outcome)
@@ -262,6 +304,7 @@ namespace Freefall
         async void Begin(object sender, RoutedEventArgs args)
         {
             if (worker != null || speech != null) return;
+            ClearMarkers(null, null);
             draft = TaskText.Text.Trim();
             var mode = modes[Mode.SelectedIndex];
             var app = Target.Text.Trim();
@@ -269,6 +312,7 @@ namespace Freefall
             if (Mode.SelectedIndex >= 2 && app.Length == 0) { Status.Text = "Actions require a private app."; return; }
             if (profile.Vendor == 0 && mode != "dry-run") { Status.Text = "Demo is dry run only. Select a provider in Settings."; return; }
             if (profile.Vendor != 0 && MessageBox.Show(this, Scope.Text + "\n\nShare the task and screenshots with this provider? Hide private information before continuing.", "Start " + mode, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            DispatcherTimer watchdog = null;
             try
             {
                 var key = profile.ReadKey();
@@ -284,13 +328,15 @@ namespace Freefall
                 Status.Text = "Connecting…";
                 Activity.Text = smoke ? "Simulated capture" : "●  Capture · " + mode;
                 tray.Text = "Freefall • " + Activity.Text;
+                Lifecycle.Record(Lifecycle.Event.TaskStarted);
                 worker = Process.Start(info);
                 var current = worker;
-                var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(225) };
+                watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(225) };
                 watchdog.Tick += (_, __) => {
                     watchdog.Stop();
                     if (worker == current && !current.HasExited)
                     {
+                        Lifecycle.Record(Lifecycle.Event.WatchdogTimeout);
                         // Only terminate the broker. Its pipe closes and Rust releases held input.
                         try { current.Kill(); } catch (InvalidOperationException) { }
                         Status.Text = "Backend timed out.";
@@ -305,19 +351,23 @@ namespace Freefall
                 while ((line = await worker.StandardOutput.ReadLineAsync()) != null) Receive(line);
                 await System.Threading.Tasks.Task.Run(() => worker.WaitForExit());
                 watchdog.Stop();
+                Lifecycle.Record(Lifecycle.Event.BackendExited, code: worker.ExitCode);
                 failed |= worker.ExitCode != 0;
                 Status.Text = stopping ? "Cancelled" : failed ? "Task failed. " + (failureDetail ?? Status.Text) : "Finished";
             }
-            catch
+            catch (Exception error)
             {
+                Lifecycle.Record(Lifecycle.Event.BackendFailure, error);
                 failed = true;
-                Status.Text = "Freefall lost its backend. Check the installation and retry.";
                 Cancel(null, null);
+                Status.Text = "Freefall lost its backend. Check Settings > Diagnostics.";
             }
             finally
             {
                 worker?.Dispose();
                 worker = null;
+                watchdog?.Stop();
+                Lifecycle.Record(failed ? Lifecycle.Event.TaskFailed : stopping ? Lifecycle.Event.TaskStopped : Lifecycle.Event.TaskFinished);
                 Log(profile.Vendor, "Task", stopping ? "Cancelled" : failed ? failureDetail ?? "Client failed" : "Finished");
                 History.Text = DateTime.Now.ToShortTimeString() + "   " + mode + "   ·   " + Status.Text + "\n" + draft + "\n" + Answer.Text + "\n\n" + History.Text;
                 Options.IsEnabled = Clear.IsEnabled = Start.IsEnabled = Settings.IsEnabled = true;
@@ -352,7 +402,7 @@ namespace Freefall
                 case "detail": Answer.AppendText(value + "\n"); break;
                 case "status": if (!stopping && !failed) Status.Text = value.ToString(); break;
                 case "client_error":
-                    if (!failed) Status.Text = value.ToString();
+                    if (!failed) failureDetail = Status.Text = value.ToString();
                     failed = true;
                     break;
                 case "error":
@@ -361,16 +411,27 @@ namespace Freefall
                     Status.Text = failureDetail;
                     break;
                 case "point":
-                    var xy = (System.Collections.ArrayList)value;
-                    Mark(Convert.ToDouble(xy[0]), Convert.ToDouble(xy[1]));
+                    if (!stopping && !closing && Mode.SelectedIndex == 1 && value is System.Collections.IList xy && xy.Count == 2)
+                    {
+                        try { Mark(Convert.ToDouble(xy[0]), Convert.ToDouble(xy[1])); }
+                        catch (Exception error) { Lifecycle.Record(Lifecycle.Event.OverlayFailure, error); }
+                    }
                     break;
             }
         }
 
+        void ClearMarkers(object sender, EventArgs args)
+        {
+            markerTimer.Stop();
+            foreach (var ring in markers) ring.Close();
+            markers.Clear();
+        }
+
         void Mark(double x, double y)
         {
-            marker?.Close();
-            var scale = PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice;
+            var target = PresentationSource.FromVisual(this)?.CompositionTarget;
+            if (target == null || double.IsNaN(x) || double.IsNaN(y) || double.IsInfinity(x) || double.IsInfinity(y)) return;
+            var scale = target.TransformFromDevice;
             var p = scale.Transform(new Point(x, y));
             var ring = new Window {
                 Width = 58, Height = 58, Left = p.X - 29, Top = p.Y - 29,
@@ -378,11 +439,15 @@ namespace Freefall
                 IsHitTestVisible = false, ShowInTaskbar = false, ShowActivated = false, Topmost = true,
                 Content = new System.Windows.Shapes.Ellipse { Stroke = Brushes.DeepSkyBlue, StrokeThickness = 5 }
             };
-            marker = ring;
+            if (markers.Count == 6)
+            {
+                markers[0].Close();
+                markers.RemoveAt(0);
+            }
             ring.Show();
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            timer.Tick += (_, __) => { timer.Stop(); if (marker == ring) { ring.Close(); marker = null; } };
-            timer.Start();
+            markers.Add(ring);
+            markerTimer.Stop();
+            markerTimer.Start();
         }
     }
 }

@@ -54,7 +54,7 @@ fn ask(text: &str) -> bool {
 
 fn consent(name: &str) -> mpsc::Receiver<bool> {
     dialog(format!(
-        "Allow Drive for {name} for this task?\n\nFreefall can move the pointer, click and type. Close sensitive content first. Press Esc twice to stop. Hooks cannot see input in administrator windows."
+        "Allow Drive for {name} for this task?\n\nAfter Yes, bring {name} to the front within 15 seconds. Focus the intended field and release modifier keys.\n\nFreefall can move the pointer, click and type. Close sensitive content first. Press Esc twice to stop. Hooks cannot see input in administrator windows."
     ))
 }
 
@@ -106,6 +106,7 @@ pub fn start(args: &[String]) -> Result<(), String> {
     let ui = runner::Desktop {
         token,
         consent,
+        foreground: win::input::foreground,
         prompt,
         point: |x, y| println!("POINT {x} {y}"),
     };

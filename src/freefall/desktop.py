@@ -65,26 +65,102 @@ def diagnostic(error):
     return "Task or provider request failed. Test the connection in Settings and check the capture target."
 
 
+def rejection(reason):
+    # The rest of a client error can contain window titles or text to type.
+    code, _, detail = str(reason).partition(":")
+    if code == "off_target_window":
+        if "not in front" in detail:
+            return "Typing blocked. Bring the private app to the front and focus its editor before retrying."
+        return "Pointer or input target outside the private app. Uncover the target window and retry."
+    if code == "bad_command":
+        if "release Shift" in detail:
+            return "Input blocked. Release Shift, Ctrl, Alt and Windows keys before retrying."
+        if "interrupted" in detail or "stopped by the user" in detail:
+            return "Input stopped because of user activity."
+        if "cannot open" in detail:
+            return "The Windows client cannot launch apps. Open the private app first."
+        return "The Windows client rejected an unsupported or invalid command."
+    return {
+        "stale_target": "The screen changed before input. Wait for the target to settle and retry.",
+        "no_target_app": "No bound private app. Open the app and select its executable name.",
+        "off_target_app": "The requested app is outside the private target.",
+        "element_disabled": "The selected control is disabled.",
+        "input": "Windows blocked input. Check for a secure desktop or elevated app.",
+        "no acknowledgement": "Windows did not acknowledge the command. Check the target before retrying.",
+    }.get(code, "Windows rejected the command. Check the private window and supported controls.")
+
+
+def client_failure(stderr):
+    if b"No frame available" in stderr:
+        return "No capture frame. Restore the private window and check capture permissions."
+    if b"Drive target not foreground" in stderr:
+        return "Drive did not start. Bring the selected app to the front within 15 seconds after consent."
+    if b"Drive cancelled" in stderr:
+        return "Drive consent declined, timed out or interrupted by a stop."
+    if b"no visible window" in stderr:
+        return "Private app not found. Open a visible window and check the executable name."
+    if b"administrator privileges" in stderr:
+        return "Run both Freefall and the private app without administrator privileges."
+    return "Windows client stopped. Check the target window and capture permissions."
+
+
 class DesktopSession(Session):
+    rejection_reason = None
+    answered = False
+
+    def brain(self, provider=None, decider=None, planning=False, model=None):
+        brain = super().brain(provider, decider, planning, model)
+        if planning and self.mode == "dry-run":
+            brain.cfg.request_conversational_answer = True
+            brain.hints.append(
+                'For questions and screen descriptions, use say "..." for the full answer with concrete visible '
+                'details before done. Never substitute a completion report like "Described the screen" for the answer. '
+                "Use multiple say lines if needed. Do not type the answer into the app."
+            )
+        return brain
+
+    async def request(self, key, kind, timeout, **data):
+        result = await super().request(key, kind, timeout, **data)
+        if kind == "computer.commands":
+            self.rejection_reason = (
+                None
+                if result and result.get("ok") is True
+                else rejection((result or {}).get("error") or "no acknowledgement")
+            )
+        elif kind == "confirm.request" and result is not True:
+            self.rejection_reason = "Action not confirmed. The prompt was declined, interrupted or timed out."
+        return result
+
     async def emit(self, kind, **data):
+        if kind == "computer.safety.finished" and data.get("outcome") == "block":
+            self.rejection_reason = (
+                "Safety check blocked potentially dangerous shell text."
+                if data.get("reason") == "dangerous shell text"
+                else "Safety check blocked this action. Review the requested operation and target."
+            )
         if kind == "error":
-            # Report before writing to a client which may already have disconnected.
             message = {
                 "timeout": "Task exceeded its time limit.",
                 "max_turns": "Task reached the turn limit.",
                 "stuck": "The same actions kept repeating.",
-                "stopped": "Task stopped by a safety or user control.",
+                "stopped": self.rejection_reason or "Task stopped before completion.",
+                "instant": self.rejection_reason or "The shortcut could not run. Check the current mode and target.",
                 "unverified": "Task ended without verification.",
             }.get(data["code"], diagnostic(data["message"]))
             notify("error", message)
             data["message"] = message
-        await super().emit(kind, **data)
         if kind == "say":
+            self.answered = True
             notify("reply", redact(data["text"]))
-        elif kind == "computer.label.updated":
+        elif kind == "task.updated" and data.get("state") == "done" and not self.answered:
+            # Publish before Rust sees completion and closes the socket. Never stringify the notes list.
+            notes = data.get("notes") or []
+            if notes and data.get("origin") == "user":
+                notify("detail", redact(notes[-1]))
+                self.answered = True
+        await super().emit(kind, **data)
+        if kind == "computer.label.updated":
             notify("status", data["label"])
-        elif kind == "task.updated" and data.get("state") == "done" and data.get("notes"):
-            notify("detail", redact(str(data["notes"])))
 
 
 class DesktopHub(Hub):
@@ -227,7 +303,7 @@ async def run(request, client, stop, smoke=False):
             await output
             if proc.returncode:
                 # Rust reports "task stopped" after the session has already sent the cause.
-                notify("client_error", "Windows client stopped. Check the target window and capture permissions.")
+                notify("client_error", client_failure(await errors))
             return proc.returncode
         finally:
             # EOF trips the same release path as losing the keyboard hooks.

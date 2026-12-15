@@ -161,6 +161,7 @@ pub fn run_with_output(
 pub struct Desktop {
     pub token: String,
     pub consent: crate::session::Prompt,
+    pub foreground: fn(TargetBinding) -> bool,
     pub prompt: crate::session::Prompt,
     pub point: fn(f64, f64),
 }
@@ -209,6 +210,30 @@ pub fn run_interactive(
         };
         if !accepted {
             return Err("Drive cancelled".into());
+        }
+        // The consent dialog may return focus to the shell. Let the user
+        // select the bound instance before capture or any command, without
+        // forcing focus. Normal per-command checks still apply.
+        let focus_deadline = Instant::now() + Duration::from_secs(15);
+        let mut since = None;
+        loop {
+            if (hooks.user_events)()
+                .into_iter()
+                .any(|event| arbiter.observe(event, false) == crate::safety::Decision::KillAll)
+            {
+                return Err("Drive cancelled".into());
+            }
+            if Instant::now() >= focus_deadline {
+                return Err("Drive target not foreground".into());
+            }
+            if (ui.foreground)(hooks.target) {
+                if since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(500) {
+                    break;
+                }
+            } else {
+                since = None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
         cfg.drive_consent = true;
     }
@@ -325,6 +350,7 @@ mod tests {
             let ui = Desktop {
                 token: "test".into(),
                 consent,
+                foreground: |_| false,
                 prompt: yes,
                 point: |_, _| {},
             };
@@ -348,6 +374,24 @@ mod tests {
             ]
         });
         assert_eq!(deny(&a, yes, hooks), "Drive cancelled");
+
+        // Even after accepting consent, Esc twice cancels during the focus wait.
+        let mut waiting = RunHooks::fake();
+        let mut first = true;
+        waiting.user_events = Box::new(move || {
+            if std::mem::take(&mut first) {
+                return Vec::new();
+            }
+            vec![
+                UserEvent {
+                    kind: UserEventKind::KeyDown { escape: true },
+                    tag: 0,
+                    t: 0.1
+                };
+                2
+            ]
+        });
+        assert_eq!(deny(&a, yes, waiting), "Drive cancelled");
     }
 
     #[test]

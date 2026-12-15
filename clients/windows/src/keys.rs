@@ -758,6 +758,7 @@ mod tests {
         // Keys only while the target is in front; letting go always works.
         let typing = [PlannedEvent::Unicode { text: "hi".into() }];
         assert!(require_on_target(&typing, (0.0, 0.0), &on, false).is_err());
+        assert!(require_on_target(&typing, (0.0, 0.0), &on, true).is_ok());
         assert!(
             require_on_target(
                 &[

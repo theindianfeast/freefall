@@ -45,6 +45,11 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
     !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
 }
 
+pub(crate) fn foreground(target: TargetBinding) -> bool {
+    // SAFETY: read only. Check both PID and process creation time.
+    owned_by(unsafe { GetForegroundWindow() }, target)
+}
+
 /// The target's control that takes keys: the thread's focus window; when
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the

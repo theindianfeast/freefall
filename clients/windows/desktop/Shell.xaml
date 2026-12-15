@@ -58,6 +58,7 @@
       <Button x:Name="Start" Content="Start task" Background="#254ECC" Foreground="White" Click="Begin"/>
       <Button x:Name="Talk" Content="Hold to talk" PreviewMouseLeftButtonDown="Listen" PreviewMouseLeftButtonUp="ReleaseMic"/>
       <Button x:Name="Stop" Content="Stop" Foreground="#AB2948" Click="Cancel" IsEnabled="False"/>
+      <Button Content="Hide markers" Click="ClearMarkers"/>
       <Button x:Name="Clear" Content="Clear draft" Click="Reset"/>
      </WrapPanel>
      <TextBox x:Name="Answer" Background="#F3F7FE" BorderThickness="0" Padding="16" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
@@ -91,10 +92,16 @@
      <CheckBox x:Name="Auto" Content="Launch Freefall when I sign in"/>
      <TextBlock TextWrapping="Wrap" Margin="0,8,0,18" Text="Allow desktop microphone access in Windows privacy settings. Only the reviewed transcript enters a task. History stays in memory until you quit. Minimize to hide in the tray."/>
      <Button Content="Save settings" Click="Save" HorizontalAlignment="Left" Background="#254ECC" Foreground="White"/>
-     <Expander Header="Diagnostic log · this session only" Margin="0,15,0,0">
+     <Expander Header="Diagnostics" Margin="0,15,0,0">
       <StackPanel>
+       <TextBlock Text="Connection and task results · this session only"/>
        <TextBox x:Name="Diagnostics" AutomationProperties.Name="Connection and task diagnostics" IsReadOnly="True" TextWrapping="Wrap" Height="120" VerticalScrollBarVisibility="Auto"/>
-       <Button Content="Clear diagnostics" Click="ClearDiagnostics" HorizontalAlignment="Left"/>
+       <TextBlock TextWrapping="Wrap" Margin="0,10,0,6" Text="Local lifecycle and crash log · saved across restarts in %LOCALAPPDATA%\Freefall\lifecycle.log. MinimizedToTray means still running. Exited means a normal shutdown. A missing exit alone does not prove a crash."/>
+       <TextBox x:Name="CrashLog" AutomationProperties.Name="Saved lifecycle and crash diagnostics" IsReadOnly="True" TextWrapping="Wrap" Height="140" VerticalScrollBarVisibility="Auto"/>
+       <WrapPanel>
+        <Button Content="Load saved log" Click="ShowLifecycle"/>
+        <Button Content="Clear diagnostics" Click="ClearDiagnostics"/>
+       </WrapPanel>
       </StackPanel>
      </Expander>
     </StackPanel></ScrollViewer>
