@@ -1,0 +1,36 @@
+"""Console-free bootstrap with local diagnostics and a packaged UI smoke test."""
+from __future__ import annotations
+import os
+import sys
+import traceback
+from pathlib import Path
+
+base=Path(os.environ.get("LOCALAPPDATA",Path.home()))/"WallpaperScout"
+base.mkdir(parents=True,exist_ok=True)
+log=(base/"gui.log").open("a",encoding="utf-8",buffering=1)
+sys.stdout=log
+sys.stderr=log
+os.environ.setdefault("HF_HOME",str(base/"models"))
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY","1")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS","1")
+os.environ.setdefault("TOKENIZERS_PARALLELISM","false")
+
+def report(exc_type,exc,tb):
+    traceback.print_exception(exc_type,exc,tb,file=log)
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None,f"{exc}\n\nDiagnostics: {base/'gui.log'}","Wallpaper Scout error",0x10)
+    except Exception:pass
+
+if __name__=="__main__":
+    try:
+        from app import App
+        a=App()
+        a.report_callback_exception=report
+        if "--smoke-test" in sys.argv:
+            a.withdraw();a.update_idletasks();a.update();a.destroy()
+            (base/"packaged-ui-smoke.ok").write_text("Packaged GUI initialized successfully",encoding="utf-8")
+        else:a.mainloop()
+    except BaseException:
+        report(*sys.exc_info())
+        raise SystemExit(1)

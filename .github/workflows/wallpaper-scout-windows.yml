@@ -1,0 +1,28 @@
+name: Wallpaper Scout Windows x64
+on:
+  push:
+    branches: [wallpaper-scout-windows-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build and smoke test installer
+        shell: powershell
+        run: ./build.ps1
+      - name: Upload verified Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: WallpaperScout-Windows-x64-Installer
+          path: output/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

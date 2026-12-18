@@ -1,0 +1,5 @@
+Pillow>=11.1,<13
+numpy>=1.26,<3
+pillow-heif>=0.22,<2
+transformers==4.51.3
+pywin32>=306; sys_platform == "win32"
