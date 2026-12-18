@@ -17,6 +17,7 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM","false")
 
 def report(exc_type,exc,tb):
     traceback.print_exception(exc_type,exc,tb,file=log)
+    if "--smoke-test" in sys.argv:return
     try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None,f"{exc}\n\nDiagnostics: {base/'gui.log'}","Wallpaper Scout error",0x10)

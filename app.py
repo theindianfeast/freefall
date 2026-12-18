@@ -18,7 +18,7 @@ PAGE_SIZE=12
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Wallpaper Scout 1.1 — iPhone USB")
+        self.title("Wallpaper Scout 1.2 — iPhone USB")
         self.geometry("1160x800"); self.minsize(900,620)
         self.configure(bg=BG)
         self.source=tk.StringVar(); self.dest=tk.StringVar(value=str(Path.home()/"Pictures"/"Wallpaper Scout"))

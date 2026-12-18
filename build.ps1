@@ -36,7 +36,7 @@ Pop-Location
 $smoke = Join-Path $env:LOCALAPPDATA 'WallpaperScout\packaged-ui-smoke.ok'
 Remove-Item $smoke -ErrorAction SilentlyContinue
 $process = Start-Process -FilePath "$PWD\stage\WallpaperScout.exe" -ArgumentList '--smoke-test' -Wait -PassThru
-if ($process.ExitCode -ne 0 -or !(Test-Path $smoke)) { throw "Packaged GUI launch smoke test failed" }
+if ($process.ExitCode -ne 0 -or !(Test-Path $smoke)) { Get-Content (Join-Path $env:LOCALAPPDATA "WallpaperScout\gui.log") -ErrorAction SilentlyContinue; throw "Packaged GUI launch smoke test failed" }
 Write-Host "PACKAGED_GUI_SMOKE_PASSED"
 # Avoid shipping test files or cache.
 Remove-Item stage\app\test_engine.py,stage\app\test_usb.py -Force
@@ -55,7 +55,7 @@ $installed = Start-Process -FilePath $installer.FullName -ArgumentList @('/VERYS
 if ($installed.ExitCode -ne 0) { throw "Installer smoke test failed: $($installed.ExitCode)" }
 Remove-Item $smoke -ErrorAction SilentlyContinue
 $installedProcess = Start-Process -FilePath (Join-Path $installDir 'WallpaperScout.exe') -ArgumentList '--smoke-test' -Wait -PassThru
-if ($installedProcess.ExitCode -ne 0 -or !(Test-Path $smoke)) { throw "Installed GUI smoke test failed" }
+if ($installedProcess.ExitCode -ne 0 -or !(Test-Path $smoke)) { Get-Content (Join-Path $env:LOCALAPPDATA "WallpaperScout\gui.log") -ErrorAction SilentlyContinue; throw "Installed GUI smoke test failed" }
 Write-Host "INSTALLED_GUI_SMOKE_PASSED"
 $hash=(Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
 "$hash  $($installer.Name)" | Set-Content -Encoding ASCII output\SHA256.txt
