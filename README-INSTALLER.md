@@ -1,4 +1,4 @@
-# Wallpaper Scout 1.2 — Windows 11 x64
+# Wallpaper Scout 1.3 — Windows 11 x64
 
 Run WallpaperScout-Setup-Windows-x64.exe. The graphical installer installs
 the bundled Python runtime, AI dependencies, HEIC decoder, and portable-device
@@ -42,3 +42,32 @@ The app also retains the ordinary folder scanning mode.
 Aesthetic estimates and streaming duplicate detection are approximate.
 Diagnostics are saved to %LOCALAPPDATA%\WallpaperScout\gui.log. Models and
 USB checkpoints persist in local app data even if the app is uninstalled.
+
+
+## Polish an existing wallpaper collection (new in 1.3)
+
+Close the old app before installing the upgrade. Your existing exported folder,
+USB checkpoint and downloaded model are not replaced. No USB connection, model
+download or scanning is needed for this mode.
+
+1. Open Wallpaper Scout and click **Polish photos…** on the top right.
+2. Browse to your approved photos folder; only images directly in this folder
+   are listed. Do not choose the temporary USB candidate cache.
+3. Select Natural, Cinematic or Vibrant and Original, 16:9 or 16:10. Click
+   **Use current settings for all** to set the default for the full batch.
+4. Compare Original and Enhanced preview. Use Previous/Next to inspect each
+   picture. Individually adjust tilt, exposure, crop/zoom; optionally turn on
+   automatic straightening, or switch off auto crop and use Crop X/Y.
+   Keep this photo unedited bypasses all edits for that picture. Individual
+   changes are remembered while this window is open; Apply to all resets them.
+5. Export polished photos. A new timestamped folder contains full-resolution
+   JPEG copies at the cropped dimensions, and a CSV record. Existing originals
+   and exports are not overwritten. Stop export leaves already saved copies.
+6. Open the polished folder and choose it for your Windows lock screen slideshow.
+
+The enhancement uses local image analysis (not a generative AI model).
+Auto straightening and texture-based crop positioning are approximate; review
+the previews especially for night skies, tilted buildings and portraits.
+Previews are reduced-size approximations; inspect full-resolution exports for
+noise and sharpening. No detail is generated and no upscaling occurs.
+The app does not attempt to recover the rejected USB photos in this release.

@@ -29,7 +29,17 @@ if __name__=="__main__":
         a=App()
         a.report_callback_exception=report
         if "--smoke-test" in sys.argv:
-            a.withdraw();a.update_idletasks();a.update();a.destroy()
+            a.update_idletasks();a.update()
+            polish=a.open_polish()
+            from tempfile import TemporaryDirectory
+            from PIL import Image
+            with TemporaryDirectory() as tmp:
+                Image.new("RGB",(640,480),(70,120,180)).save(Path(tmp)/"sample.jpg")
+                polish.source.set(tmp);polish.load_folder()
+                polish.update_idletasks();polish.update()
+                assert len(polish.paths)==1 and len(polish.art)==2, "Photo polish preview failed"
+            polish.destroy()
+            a.destroy()
             (base/"packaged-ui-smoke.ok").write_text("Packaged GUI initialized successfully",encoding="utf-8")
         else:a.mainloop()
     except BaseException:

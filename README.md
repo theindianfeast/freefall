@@ -250,3 +250,8 @@ safe export and unchanged original bytes. Run with installed dependencies using
 `.venv\Scripts\python.exe -m unittest -v test_engine`.
 The actual model download/inference and Windows GUI were not exercised in the
 build environment, so first-run setup on your specific PC remains to be verified.
+
+
+## Version 1.3: Photo polish
+
+See README-INSTALLER.md for the separate local enhancement workflow. The ranking and USB scanning algorithms are unchanged.
