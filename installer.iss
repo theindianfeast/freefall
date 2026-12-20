@@ -1,5 +1,5 @@
 #define MyAppName "Wallpaper Scout"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 [Setup]
 AppId={{2B8A8A87-38A9-43AE-99D7-77BDC15B5D68}
 AppName={#MyAppName}

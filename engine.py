@@ -117,7 +117,7 @@ def rank_score(w,h,scene,aesthetic,technical):
 
 class ClipScorer:
     """Downloads weights once, then all image inference runs on the local CPU."""
-    def __init__(self, status: Callable[[str],None]):
+    def __init__(self, status: Callable[[str],None], prompts=None):
         os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY","1")
         os.environ.setdefault("TOKENIZERS_PARALLELISM","false")
         status("Loading local AI • first run may download model weights (about 600 MB)")
@@ -133,11 +133,11 @@ class ClipScorer:
             self.processor = CLIPProcessor.from_pretrained(MODEL_ID)
             self.model = CLIPModel.from_pretrained(MODEL_ID).eval()
         with torch.inference_mode():
-            inputs = self.processor(text=POS+NEG+GOOD+BAD, padding=True, return_tensors="pt")
+            inputs = self.processor(text=prompts if prompts is not None else POS+NEG+GOOD+BAD, padding=True, return_tensors="pt")
             vec = self.model.get_text_features(**inputs)
             self.text = torch.nn.functional.normalize(vec,dim=-1)
 
-    def score(self, images):
+    def features(self, images):
         torch=self.torch
         # Letterboxing preserves the entire wide photo, rather than CLIP's default center crop.
         fitted=[]
@@ -151,6 +151,10 @@ class ClipScorer:
             v=self.model.get_image_features(pixel_values=pixels)
             v=torch.nn.functional.normalize(v,dim=-1)
             sims=(v @ self.text.T).cpu().numpy()
+        return sims,v.cpu().numpy()
+
+    def score(self, images):
+        sims,_=self.features(images)
         return [scene_and_aesthetic(row) for row in sims]
 
 def cache_path():

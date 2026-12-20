@@ -255,3 +255,8 @@ build environment, so first-run setup on your specific PC remains to be verified
 ## Version 1.3: Photo polish
 
 See README-INSTALLER.md for the separate local enhancement workflow. The ranking and USB scanning algorithms are unchanged.
+
+
+## Version 1.4: Discover potential
+
+See README-INSTALLER.md for the new persistent discovery index and screen-aware ranking. This is a separate mode from the legacy USB scan.

@@ -12,6 +12,7 @@ from PIL import Image, ImageTk, ImageOps
 import engine
 import usb_scan
 from polish_ui import PolishWindow
+from discover_ui import DiscoverWindow
 
 BG="#edf1f3"; PANEL="#ffffff"; INK="#182b32"; SUB="#577079"; ACC="#176f65"; BORDER="#d5e0e2"
 PAGE_SIZE=12
@@ -19,7 +20,7 @@ PAGE_SIZE=12
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Wallpaper Scout 1.3 — Photo polish & iPhone USB")
+        self.title("Wallpaper Scout 1.4 — Discover potential")
         self.geometry("1160x800"); self.minsize(900,620)
         self.configure(bg=BG)
         self.source=tk.StringVar(); self.dest=tk.StringVar(value=str(Path.home()/"Pictures"/"Wallpaper Scout"))
@@ -53,8 +54,8 @@ class App(tk.Tk):
         header=ttk.Frame(outer);header.pack(fill="x")
         ttk.Label(header,text="Wallpaper Scout",style="Title.TLabel").pack(side="left")
         self.polish_btn=ttk.Button(header,text="Polish photos…",style="Accent.TButton",command=self.open_polish);self.polish_btn.pack(side="right",pady=4)
-        ttk.Label(header,text="LOCAL AI  •  PRIVATE PHOTO CURATION",style="Muted.TLabel").pack(side="right",padx=12,pady=12)
-        ttk.Label(outer,text="Find your strongest scenic photographs and turn them into a Windows wallpaper collection.",style="Muted.TLabel").pack(anchor="w",pady=(0,14))
+        self.discover_btn=ttk.Button(header,text="Discover potential…",style="Accent.TButton",command=self.open_discover);self.discover_btn.pack(side="right",padx=8,pady=4)
+        ttk.Label(outer,text="Discover beautiful wallpaper compositions. Legacy landscape scan below; use Discover potential for all subjects.",style="Muted.TLabel").pack(anchor="w",pady=(0,14))
         folder=ttk.Frame(outer);folder.pack(fill="x",pady=(0,8));folder.columnconfigure(1,weight=1)
         ttk.Label(folder,text="Photo library").grid(row=0,column=0,sticky="w",padx=(0,12))
         self.src_entry=ttk.Entry(folder,textvariable=self.source);self.src_entry.grid(row=0,column=1,sticky="ew",ipady=6)
@@ -103,6 +104,9 @@ class App(tk.Tk):
         self.open_btn=ttk.Button(export,text="Open export",command=self.open_output,state="disabled");self.open_btn.grid(row=0,column=3,padx=(0,6))
         self.export_btn=ttk.Button(export,text="Export selected",style="Accent.TButton",command=self.export);self.export_btn.grid(row=0,column=4)
         self.render()
+    def open_discover(self):
+        if self.busy:return
+        win=DiscoverWindow(self);win.grab_set();return win
     def open_polish(self):
         if self.busy:return
         win=PolishWindow(self,self.last_output)
@@ -196,7 +200,7 @@ class App(tk.Tk):
         self.stop.set();self.stop_btn.configure(state="disabled");self.status.set("Stopping after the current AI batch…")
     def set_busy(self,busy,scanning=False):
         self.busy=busy
-        for w in (self.scan_btn,self.browse_src,self.src_entry,self.usb_test,self.usb_btn,self.usb_review,self.usb_discard,self.batch_btn,self.polish_btn):
+        for w in (self.scan_btn,self.browse_src,self.src_entry,self.usb_test,self.usb_btn,self.usb_review,self.usb_discard,self.batch_btn,self.polish_btn,self.discover_btn):
             w.configure(state="disabled" if busy else "normal")
         self.stop_btn.configure(state="normal" if busy and scanning else "disabled")
         for w in self.filter_widgets:w.configure(state="disabled" if busy or self.usb_mode else "readonly")

@@ -39,6 +39,23 @@ if __name__=="__main__":
                 polish.update_idletasks();polish.update()
                 assert len(polish.paths)==1 and len(polish.art)==2, "Photo polish preview failed"
             polish.destroy()
+            import discover
+            from discover_ui import DiscoverWindow
+            import numpy as np
+            class FakeScorer:
+                def __init__(self,status):pass
+                def features(self,images):
+                    sims=np.zeros((len(images),len(discover.PROMPTS)));sims[:,0]=.3
+                    return sims,np.ones((len(images),3),dtype=np.float32)
+            with TemporaryDirectory() as tmp:
+                root=Path(tmp);folder=root/"photos";folder.mkdir()
+                Image.new("RGB",(540,960),(70,120,180)).save(folder/"sample.jpg")
+                db=root/"test.sqlite3"
+                result=discover.scan(db,discover.LocalSource(folder),"folder",lambda *args:None,lambda:False,FakeScorer)
+                assert result["added"]==1, result
+                win=DiscoverWindow(a,db);win.update_idletasks();win.update()
+                assert len(win.ranked)==1 and len(win.art)==2, "Discovery preview failed"
+                win.destroy()
             a.destroy()
             (base/"packaged-ui-smoke.ok").write_text("Packaged GUI initialized successfully",encoding="utf-8")
         else:a.mainloop()

@@ -50,8 +50,9 @@ class Session:
             self.stats.update(data["stats"])
             self.device=data.get("device")
             for p in self.photos:
-                if not self.owns(p.path) or not Path(p.path).is_file():
-                    raise ValueError("A retained photo is missing. Discard the USB session to start again.")
+                if not self.owns(p.path):
+                    raise ValueError("Unexpected retained photo path; original files not touched.")
+            self.photos=[p for p in self.photos if Path(p.path).is_file()]
         self.files.mkdir(parents=True,exist_ok=True)
         self.incoming.mkdir(parents=True,exist_ok=True)
         self.save()
@@ -107,7 +108,7 @@ def extension_name(item):
     name=str(value(item,"Name",""))
     try:
         actual=item.ExtendedProperty("System.FileName")
-        if actual and Path(str(actual)).suffix.lower() in engine.EXTENSIONS:return str(actual)
+        if actual and Path(str(actual)).suffix:return str(actual)
         ext=item.ExtendedProperty("System.FileExtension")
         if ext and not Path(name).suffix: name+=str(ext)
     except Exception:pass
@@ -144,17 +145,23 @@ class WindowsPhone:
         self.com.CoUninitialize()
     def __exit__(self,*args):self.close()
     def entries(self,stopped):
+        self.inventory={"photos":0,"videos":0,"other":0,"folders":0}
         def walk(folder,prefix,depth=0):
             if depth>16:raise TransferError("Unexpected portable-device folder nesting.")
             for item in folder.Items():
                 if stopped():return
                 name=str(value(item,"Name",""))
                 if value(item,"IsFolder",False):
+                    self.inventory["folders"]+=1
                     child=item.GetFolder
                     if child is not None:yield from walk(child,prefix+"/"+name,depth+1)
                     continue
                 name=extension_name(item)
-                if Path(name).suffix.lower() not in engine.EXTENSIONS:continue
+                ext=Path(name).suffix.lower()
+                if ext not in engine.EXTENSIONS:
+                    self.inventory["videos" if ext in {".mov",".mp4",".m4v",".avi",".hevc"} else "other"]+=1
+                    continue
+                self.inventory["photos"]+=1
                 label=prefix+"/"+name
                 try:
                     size=int(item.ExtendedProperty("System.Size") or 0) or None

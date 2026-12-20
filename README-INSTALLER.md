@@ -1,4 +1,4 @@
-# Wallpaper Scout 1.3 — Windows 11 x64
+# Wallpaper Scout 1.4 — Windows 11 x64
 
 Run WallpaperScout-Setup-Windows-x64.exe. The graphical installer installs
 the bundled Python runtime, AI dependencies, HEIC decoder, and portable-device
@@ -71,3 +71,49 @@ the previews especially for night skies, tilted buildings and portraits.
 Previews are reduced-size approximations; inspect full-resolution exports for
 noise and sharpening. No detail is generated and no upscaling occurs.
 The app does not attempt to recover the rejected USB photos in this release.
+
+
+## Discover potential (new in 1.4)
+
+Use the Discover potential button at the top of the main window, not the legacy
+iPhone scan. The old scan and Photo Polish remain available. Your saved 1.2/1.3
+copies and USB checkpoint are not overwritten.
+
+1. Optional: Learn from favourites; choose the folder containing the 66 photos
+   you approved. They become examples, not additional output candidates.
+2. Scan / resume iPhone (or Test 20) after unlocking and trusting the phone.
+   Alternatively add a local photo folder. A first scan is necessary because
+   the old USB scan did not keep rejected photographs or their scores.
+   The new scanner includes portrait and square images, food and people.
+   It analyses each original plus a proposed enhanced laptop crop and phone
+   crop with the cached CLIP model. Initial processing can take longer than
+   the old scan. No image leaves your laptop. The model is free.
+3. The private SQLite index in local app data stores reduced-size previews,
+   scores, embeddings, source references and content hashes. This can occupy
+   hundreds of MB for thousands of photos, not full-resolution originals.
+   Stop and resume without retransferring already indexed photos. Do not delete
+   the index if you want to keep this ability. New device files are indexed on
+   a scan; changed/disconnected sources may require their original file again.
+4. Switch screen aspect, subject, similar-photo grouping, minimum crop size,
+   and whether to include possible screenshots. The top 300 shown are ranked
+   from all indexed photos; Show all ranked reveals the rest. Changing filters
+   resets selection to the first 100. Like/dislike updates the ranking using
+   a simple embedding-based taste model; Reset feedback clears ratings. The
+   taste model is approximate, not a trained personal neural network.
+5. Compare original and wallpaper previews. The clock is illustrative, never
+   added to export. This is not an iPhone depth-effect segmentation engine.
+   Crop suggestions consider texture, visual continuity, negative space and
+   relative aesthetic estimates. Real-world aesthetic accuracy is untested.
+6. Select best 100 or toggle individual candidates. Export selected. Connect the
+   same iPhone for USB items: the tool enumerates source references and copies
+   only selected full-resolution originals, verifying content hashes before
+   saving polished JPEG copies to a new folder. Original files are not modified.
+   Local files need to remain at the indexed paths. For manual crop or tilt
+   refinements, open a copy in the Photo Polish mode.
+7. The USB completion shows photos, videos and other files exposed by Windows.
+   This cannot access photographs that iPhone does not expose through USB,
+   including cloud-only items; it cannot promise 9,281 files. Test/stop counts
+   are partial. Physical USB was not tested on the Windows build runner.
+
+The old USB mode no longer refuses an entire saved checkpoint just because an
+app-owned candidate file was removed; it omits missing files on review.
